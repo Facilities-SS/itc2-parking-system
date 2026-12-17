@@ -8,12 +8,12 @@
 
 /* ================= ค่าตั้งต้น ================= */
 const firebaseConfig = {
-  apiKey: 'AIzaSyD4P7YULqTyFn4D7A_TYPiUg9X0ablviAQ',
-  authDomain: 'itc2-parking-system.firebaseapp.com',
-  projectId: 'itc2-parking-system',
-  storageBucket: 'itc2-parking-system.firebasestorage.app',
-  messagingSenderId: '280376216669',
-  appId: '1:280376216669:web:dfa2385ae970e217b1d1b4'
+  apiKey: 'AIzaSyBSvbyVhHqv9JWMO36W6L6LW90rYD6dS-I',
+  authDomain: 'itc2-parking-system-95410.firebaseapp.com',
+  projectId: 'itc2-parking-system-95410',
+  storageBucket: 'itc2-parking-system-95410.firebasestorage.app',
+  messagingSenderId: '474830614487',
+  appId: '1:474830614487:web:7bf95e21dacc958a15a592'
 };
 const TZ = 'Asia/Bangkok', COLL = 'parkings', LOCKS = 'locks', TRASH_MS = 30 * 864e5, DEMO_KEY = new URLSearchParams(location.search).has('demo') ? 'parking_demo_v4' : 'parking_local_v1';
 const FREE_ZONES = ['หน้าตึก 2.2', 'โรงไฟฟ้า'];
@@ -2356,7 +2356,9 @@ async function signIn(f) {
     const M = { 'auth/invalid-credential': 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง', 'auth/invalid-login-credentials': 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง', 'auth/wrong-password': 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง', 'auth/user-not-found': 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง',
       'auth/invalid-email': 'ชื่อผู้ใช้ใช้ได้เฉพาะ a-z 0-9 . _ -', 'auth/user-disabled': 'บัญชีนี้ถูกปิดการใช้งาน ติดต่อผู้ดูแลระบบ', 'auth/too-many-requests': 'ลองผิดหลายครั้ง ระบบพักการเข้าสู่ระบบชั่วคราว รอสักครู่แล้วลองใหม่',
       'auth/network-request-failed': 'เชื่อมต่ออินเทอร์เน็ตไม่ได้', 'auth/operation-not-allowed': 'ระบบยังไม่เปิดการล็อกอินด้วยรหัสผ่าน (ผู้ดูแล: เปิด Email/Password ใน Firebase Authentication)' };
-    gate('signin', M[e.code] || 'เข้าสู่ระบบไม่สำเร็จ (' + (e.code || e.message) + ')');
+    console.error('login failed', e.code, e.message);
+    // แสดงรหัสข้อผิดพลาดและโปรเจกต์ที่เว็บเชื่อมอยู่ เพื่อไล่หาสาเหตุ (ไม่แสดงรหัสผ่าน)
+    gate('signin', (M[e.code] || 'เข้าสู่ระบบไม่สำเร็จ') + ` [รหัส: ${e.code || e.message || '-'} | โปรเจกต์: ${firebaseConfig.projectId} | บัญชี: ${toLogin(u)}]`);
     const i = $('lgUser'); if (i) i.value = u;
   }
 }
