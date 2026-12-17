@@ -87,7 +87,8 @@ function slotsText(slots) {
 /* ================= สถานะ ================= */
 let docs = new Map();                 // id -> เอกสารดิบ (แหล่งข้อมูลจริง)
 let db = { zones: [], permanent: [], temp: [], trash: [], checks: [], reg: [] };
-let user = null, isAdmin = false, isGuard = false, access = { members: [], admins: [OWNER], guards: [], names: {} };
+let user = null, isAdmin = false, isGuard = false, access = { members: [], admins: [OWNER], guards: [], disabled: [], names: {} };
+let perms = { member: {}, guard: {} };   // ตารางสิทธิ์ตามบทบาท (config/perms) ค่าที่ไม่ได้ตั้ง ใช้ค่าเริ่มต้นใน FEATURES
 /* บัญชีผู้ใช้: ล็อกอินด้วยชื่อผู้ใช้ + รหัสผ่าน (Firebase Email/Password) ผู้ดูแลสร้างบัญชีให้ใน Firebase Console
    ชื่อผู้ใช้ที่ไม่มี @ จะถูกแปลงเป็น <ชื่อ>@parking.local ภายในระบบ (ไม่มีการส่งอีเมลจริง) */
 const USER_DOMAIN = 'parking.local';
@@ -97,20 +98,48 @@ const ROLE_TXT = { admin: 'ผู้ดูแลระบบ', member: 'สม�
 function readAccess(d) {
   d = d || {}; const admins = [...(d.admins || [])]; if (!admins.includes(OWNER)) admins.unshift(OWNER);
   const names = { ...(d.names || {}) }; if (!names[OWNER]) names[OWNER] = 'ภาพัชสรา ศรีระวัน (ผู้ดูแลหลัก)';
-  return { members: (d.members || []).filter(e => e !== OWNER), admins, guards: (d.guards || []).filter(e => e !== OWNER), names };
+  return { members: (d.members || []).filter(e => e !== OWNER), admins, guards: (d.guards || []).filter(e => e !== OWNER), disabled: (d.disabled || []).filter(e => e !== OWNER), names };
 }
-function roleOf(em) { em = String(em || '').toLowerCase(); return access.admins.includes(em) ? 'admin' : access.members.includes(em) ? 'member' : access.guards.includes(em) ? 'guard' : ''; }
+const rawRole = em => { em = String(em || '').toLowerCase(); return access.admins.includes(em) ? 'admins' : access.members.includes(em) ? 'members' : access.guards.includes(em) ? 'guards' : ''; };
+const niceName = em => { const l = String(em || '').split('@')[0], f = l.split(/[._+\-]/)[0] || l; return f ? f.charAt(0).toUpperCase() + f.slice(1).toLowerCase() : ''; };   // ชื่อหน้าสุดของอีเมล เช่น paphatsara.srirawan@… → Paphatsara
+const isOwner = () => !!user && (user.email === OWNER || !fs);   // ผู้ดูแลหลักเท่านั้นที่จัดการผู้ใช้และสิทธิ์ได้ (โหมดสาธิต/ในเครื่องทำได้เอง)
+/* ตารางสิทธิ์: m = ค่าเริ่มต้นของสมาชิก  gd = ค่าเริ่มต้นของ รปภ.  gOK = ให้ รปภ. มีสิทธิ์นี้ได้ (ถ้า 0 = ปิดตายสำหรับ รปภ.) ผู้ดูแลระบบมีทุกสิทธิ์เสมอ */
+const FEATURES = [
+  { g: 'การจองและตรวจเช็ค', k: 'temp.add', t: 'เพิ่มรถชั่วคราว / จองที่จอด', m: 1, gd: 1, gOK: 1 },
+  { g: 'การจองและตรวจเช็ค', k: 'temp.editAny', t: 'แก้ไข/ยกเลิก/ลบรถชั่วคราวของคนอื่น', m: 1, gd: 0, gOK: 0 },
+  { g: 'การจองและตรวจเช็ค', k: 'check.do', t: 'บันทึกผลตรวจเช็คช่องจอด', m: 1, gd: 1, gOK: 1 },
+  { g: 'ที่จอดระยะยาว', k: 'perm.manage', t: 'เพิ่ม/แก้ไข/คืนช่อง/กำหนดย้ายช่อง', m: 1, gd: 0, gOK: 0 },
+  { g: 'ที่จอดระยะยาว', k: 'perm.moves', t: 'ดูสรุปการย้ายช่อง', m: 1, gd: 0, gOK: 0 },
+  { g: 'ข้อมูล', k: 'reg.manage', t: 'แก้ไข/ลบทะเบียนรถ', m: 1, gd: 0, gOK: 0 },
+  { g: 'ข้อมูล', k: 'data.import', t: 'นำเข้าข้อมูลจาก Excel / CSV', m: 1, gd: 0, gOK: 0 },
+  { g: 'ข้อมูล', k: 'data.export', t: 'ส่งออกข้อมูลและรายงาน (CSV / Excel)', m: 1, gd: 0, gOK: 0 },
+  { g: 'ข้อมูล', k: 'backup.download', t: 'ดาวน์โหลดไฟล์สำรอง', m: 1, gd: 0, gOK: 0 },
+  { g: 'ข้อมูล', k: 'trash.restore', t: 'กู้คืนจากถังขยะ', m: 1, gd: 0, gOK: 0 }
+];
+function can(k) {
+  if (isAdmin) return true;
+  const f = FEATURES.find(x => x.k === k); if (!f) return false;
+  if (isGuard) { if (!f.gOK) return false; const v = (perms.guard || {})[k]; return v === undefined ? !!f.gd : !!v; }
+  const v = (perms.member || {})[k]; return v === undefined ? !!f.m : !!v;
+}
+/* การกระทำ (data-act) ที่ต้องมีสิทธิ์ตามตาราง */
+const ACT_NEED = { 'edit-perm': 'perm.manage', 'del-perm': 'perm.manage', 'toggle-perm': 'perm.manage', 'perm-here': 'perm.manage', 'reg-edit': 'reg.manage', 'reg-del': 'reg.manage',
+  'import': 'data.import', 'export-data': 'data.export', 'export-sum': 'data.export', 'rate-xlsx': 'data.export', 'per-xlsx': 'data.export', 'backup': 'backup.download', 'restore-trash': 'trash.restore',
+  'export-moves': 'data.export', 'new-temp': 'temp.add', 'book-here': 'temp.add', 'ck-set': 'check.do', 'ck-clear': 'check.do' };
+function roleOf(em) { em = String(em || '').toLowerCase(); if (em !== OWNER && access.disabled.includes(em)) return ''; return access.admins.includes(em) ? 'admin' : access.members.includes(em) ? 'member' : access.guards.includes(em) ? 'guard' : ''; }
 function applyRole() { const r = roleOf(user && user.email); isAdmin = r === 'admin'; isGuard = r === 'guard'; document.body.classList.toggle('as-guard', isGuard); return r; }
 const GUARD_TABS = ['map', 'today', 'chk', 'set'];
 /* รปภ. เพิ่มรถชั่วคราวได้ แก้/ยกเลิกได้เฉพาะรายการที่ตัวเองเพิ่ม (กฎ Firestore ตรวจซ้ำ) */
 const ownTemp = t => !!t && !!t.createdAcct && t.createdAcct === myAcct();
-const canEditTemp = t => !isGuard || ownTemp(t);
-function guardTrim(root) {   // ซ่อนปุ่มที่ รปภ. ใช้ไม่ได้
-  if (!isGuard || !root) return;
+const canEditTemp = t => isAdmin || ownTemp(t) || (!isGuard && can('temp.editAny'));
+function guardTrim(root) {   // ซ่อนปุ่มที่บทบาทนี้ใช้ไม่ได้ (รปภ. และสมาชิกตามตารางสิทธิ์)
+  if (isAdmin || !root) return;
   root.querySelectorAll('[data-act]').forEach(b => {
     const a = b.dataset.act;
     if (a === 'edit-temp' || a === 'cancel-temp') { if (!canEditTemp(db.temp.find(x => x.id === b.dataset.id))) b.remove(); }
-    else if (GUARD_DENY.has(a)) b.remove();
+    else if (isGuard && GUARD_DENY.has(a) && !ACT_NEED[a]) b.remove();
+    else if (ACT_NEED[a] && !can(ACT_NEED[a])) b.remove();
+    else if (a === 'del-temp' && !canEditTemp(db.temp.find(x => x.id === b.dataset.id))) b.remove();
   });
   root.querySelectorAll('.p-actions').forEach(e => { if (!e.children.length) e.remove(); });
 }
@@ -140,11 +169,11 @@ const getZone = id => db.zones.find(z => z.id === id);
 const zoneName = id => (getZone(id) || { name: '(ไม่พบสถานที่)' }).name;
 const capOf = z => z ? (z.free ? (freePresetKey(z) ? Math.min(+z.capacity || 0, freePresetCount(z)) : (+z.capacity || 0)) : z.slots.length) : 0;   // ลานที่มีผังจริง (Loft) ไม่เกินจำนวนช่องในผัง
 const hasSlot = (z, s) => !!z && z.slots.some(x => normSlot(x) === normSlot(s));
-const by = () => user ? ((access.names || {})[user.email] || user.name || shortId(user.email)) : '';
+const by = () => user ? niceName(user.email) : '';   // ชื่อที่แสดงในระบบ = ชื่อหน้าสุดของอีเมล
 const myAcct = () => user && user.email ? String(user.email).toLowerCase() : '';
 const whoNow = () => { if (!isGuard) return by(); try { const c = curShift(), n = inspectorFor(c.date, c.sh); return n ? `${n} (${by()})` : by(); } catch (e) { return by(); } };
 function stamp(r, a) { const n = Date.now(); r.createdAt = n; r.updatedAt = n; r.createdBy = whoNow(); r.createdAcct = myAcct(); r.log = [{ at: n, a, by: by() }]; return r; }
-function touch(r, a) { const n = Date.now(); r.updatedAt = n; r.updatedBy = whoNow(); r.log = (r.log || []).concat({ at: n, a, by: whoNow() }).slice(-40); return r; }
+function touch(r, a, extra) { const n = Date.now(); r.updatedAt = n; r.updatedBy = whoNow(); r.log = (r.log || []).concat({ at: n, a, by: whoNow(), ...(extra || {}) }).slice(-40); return r; }
 
 /* จองชั่วคราวได้หลายวันต่อเนื่อง: date = วันแรก, dateTo = วันสุดท้าย (ไม่มี = วันเดียว) ใช้ช่วงเวลา from–to เดียวกันทุกวัน */
 const MAX_DAYS = 186;   // จองต่อเนื่องได้สูงสุดประมาณ 6 เดือน
@@ -228,7 +257,7 @@ function autoPlan() {   // ถึงวันตามกำหนดการ: 
   db.permanent.forEach(p => {
     if (!p.active || planned.has(p.id + td)) return;
     if (p.endDate && p.endDate < td) { const r = { ...p, active: false }; delete r.move; touch(r, `คืนช่องอัตโนมัติ (ครบกำหนด ${fmtDate(p.endDate)})`); ops.push(r); }
-    else if (hasMove(p) && p.move.date <= td) { const r = { ...p, zone: moveZone(p), slot: p.move.slot }; r._from = p.zone; delete r.move; touch(r, `ย้ายช่องอัตโนมัติ ${p.zone !== r.zone ? zoneName(p.zone) + ' ' : ''}${p.slot} → ${p.zone !== r.zone ? zoneName(r.zone) + ' ' : ''}${r.slot}`); ops.push(r); }
+    else if (hasMove(p) && p.move.date <= td) { const r = { ...p, zone: moveZone(p), slot: p.move.slot }; r._from = p.zone; delete r.move; touch(r, `ย้ายช่องอัตโนมัติ ${p.zone !== r.zone ? zoneName(p.zone) + ' ' : ''}${p.slot} → ${p.zone !== r.zone ? zoneName(r.zone) + ' ' : ''}${r.slot}`, { mv: { fz: zoneName(p.zone), fs: p.slot, tz: zoneName(r.zone), ts: r.slot, auto: 1 } }); ops.push(r); }
     else return;
     planned.add(p.id + td);
   });
@@ -894,10 +923,10 @@ function openSheet(o = {}) {
   $('bEnd').value = r && r.endDate ? r.endDate : ''; $('bMoveDate').value = r && hasMove(r) ? r.move.date : ''; sheetMove = r && hasMove(r) ? r.move.slot : ''; sheetMoveZone = r && hasMove(r) ? moveZone(r) : ''; $('bEnd').min = $('bMoveDate').min = addDays(today(), 1);
   $('bEmp').value = r ? (r.empId || '') : ''; $('bDept').value = r ? (r.dept || '') : ''; $('bDiv').value = r ? (r.division || '') : '';
   sheetZone = r ? r.zone : (o.zone || (bType === 'temp' ? ((db.zones.find(z => z.free) || {}).id || S.zone) : S.zone)); sheetSlot = r ? (r.slot || '') : (o.slot != null ? o.slot : '');
-  if (isGuard) bType = 'temp';
+  if (isGuard || !can('perm.manage')) bType = 'temp';
   $('bByWrap').hidden = !isGuard; $('bBy').required = isGuard;
   if (isGuard) { const c = curShift(), rec = recentInspectors(); $('bBy').value = inspectorFor(c.date, c.sh) || ''; $('bByList').innerHTML = rec.map(n => `<option value="${esc(n)}">`).join(''); }
-  const pb = document.querySelector('#bType [data-type="perm"]'); if (pb) pb.hidden = isGuard;
+  const pb = document.querySelector('#bType [data-type="perm"]'); if (pb) pb.hidden = isGuard || !can('perm.manage');
   setSheetType(bType, true);
   $('bErr').hidden = true; $('sheet').hidden = false; document.body.style.overflow = 'hidden';
   setTimeout(() => $('bName').focus(), 30);
@@ -1015,7 +1044,7 @@ async function submitSheet(e) {
       if (end) rec.endDate = end; else delete rec.endDate;
       if (mv && md) { if (md <= today()) rec.zone = mzv, rec.slot = mv, delete rec.move; else rec.move = { ...(mzv !== rec.zone ? { zone: mzv } : {}), slot: mv, date: md }; } else delete rec.move;
       const plan = [end && `วันสุดท้าย ${fmtDate(end)}`, hasMove(rec) && `ย้ายไป${moveZone(rec) !== rec.zone ? zoneName(moveZone(rec)) + ' ' : ''}ช่อง ${rec.move.slot} ตั้งแต่ ${fmtDate(rec.move.date)}`].filter(Boolean).join(', ');
-      if (old) touch(rec, 'แก้ไขข้อมูล' + (plan ? ` (${plan})` : '')); else stamp(rec, 'ลงทะเบียนช่องประจำ' + (plan ? ` (${plan})` : ''));
+      if (old) touch(rec, 'แก้ไขข้อมูล' + (plan ? ` (${plan})` : '') + (old.zone !== rec.zone || old.slot !== rec.slot ? ` · ย้ายช่อง ${zoneName(old.zone)} ${old.slot} → ${zoneName(rec.zone)} ${rec.slot}` : ''), old.zone !== rec.zone || old.slot !== rec.slot ? { mv: { fz: zoneName(old.zone), fs: old.slot, tz: zoneName(rec.zone), ts: rec.slot } } : null); else stamp(rec, 'ลงทะเบียนช่องประจำ' + (plan ? ` (${plan})` : ''));
       const bz = getZone(moveZone(rec)), bh = hasMove(rec) && bz ? bumpable(bz, rec.id, rec.move.slot, rec.move.date) : null;
       if (bh) {   // ช่องปลายทางยังมีคนประจำ: ให้คนเดิมใช้ถึงวันก่อนย้ายแล้วคืนช่องเอง
         const he = addDays(rec.move.date, -1), hr = { ...bh, endDate: bh.endDate && bh.endDate < he ? bh.endDate : he };
@@ -1150,7 +1179,7 @@ function expectedAt(z, sl, date) {   // ใครควรจอดช่อง�
   return null;
 }
 const ckDoc = () => ckDocOf(S.cZone, S.cDate, S.cShift);
-const ckEditable = () => !isFutureShift(S.cDate, S.cShift) && (isAdmin || S.cDate >= addDays(today(), -1));   // ยังไม่ถึงกะแก้ไม่ได้ / แก้ย้อนหลังได้ 1 วัน ผู้ดูแลแก้ได้ทุกวัน
+const ckEditable = () => can('check.do') && !isFutureShift(S.cDate, S.cShift) && (isAdmin || S.cDate >= addDays(today(), -1));   // ยังไม่ถึงกะแก้ไม่ได้ / แก้ย้อนหลังได้ 1 วัน ผู้ดูแลแก้ได้ทุกวัน
 function sortSlots(list) { return list.slice().sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true })); }
 function renderCheck() {
   const zs = db.zones.filter(z => !z.free);
@@ -1925,6 +1954,7 @@ async function importFile(f) {
 }
 
 /* ---------- ตั้งค่า ---------- */
+let userFilterFn = null;
 function renderSet() {
   if (document.activeElement && $('setBody').contains(document.activeElement) && document.activeElement.matches('input')) return;   // ไม่ทับช่องที่กำลังพิมพ์
   const role = roleOf(user.email) || (isAdmin ? 'admin' : 'member');
@@ -1947,14 +1977,43 @@ function renderSet() {
       ${isAdmin && presetKey(z) ? `<button class="btn sm ${validLayout(z) ? 'ghost' : 'pri'}" data-act="apply-preset" data-id="${esc(z.id)}">${validLayout(z) ? 'ตั้งผังตามแบบฟอร์มใหม่' : 'ใช้ผังจริงตามแบบฟอร์มตรวจเช็ค'}</button>` : ''}
       ${isAdmin ? `<span class="row-gap"><button class="btn ghost sm" data-act="zone-up" data-id="${esc(z.id)}" ${i ? '' : 'disabled'} aria-label="เลื่อนขึ้น">▲</button><button class="btn ghost sm" data-act="hist" data-kind="zone" data-id="${esc(z.id)}">ประวัติ</button><button class="btn sm" data-act="save-zone" data-id="${esc(z.id)}">บันทึก</button><button class="btn ghost sm" data-act="del-zone" data-id="${esc(z.id)}" style="color:var(--stop)">ลบ</button></span>` : ''}</div></div>`).join('')}
     ${isAdmin ? `<form id="zoneAdd" class="zedit"><div class="zf"><label>ชื่อสถานที่ใหม่<input name="name" maxlength="60" required></label><label>หมายเลขช่อง (เว้นว่าง = จอดอิสระ)<input name="slots" placeholder="1-10"></label><label>ความจุถ้าจอดอิสระ<input name="cap" type="number" min="1" value="10"></label></div><div class="zfoot"><span></span><button class="btn pri sm">เพิ่มสถานที่</button></div></form>` : ''}</div>`;
-  const allIds = [...new Set([...access.admins, ...access.members, ...access.guards])].sort((x, y) => (['admin', 'member', 'guard'].indexOf(roleOf(x)) - ['admin', 'member', 'guard'].indexOf(roleOf(y))) || x.localeCompare(y));
-  const members = `<div class="card members"><h3>ผู้ใช้ที่เข้าระบบได้ (${allIds.length})</h3><p class="muted">ล็อกอินด้วยชื่อผู้ใช้และรหัสผ่าน ผู้ตรวจ (รปภ.) ดูผังและบันทึกตรวจเช็คได้อย่างเดียว ไม่เห็นรหัสพนักงาน${isAdmin ? ' เพิ่มชื่อที่นี่แล้วสร้างบัญชีใน Firebase ด้วยชื่อเดียวกัน' : ''}</p>
-    <ul>${allIds.map(em => { const r = roleOf(em), nm = access.names[em]; return `<li><span><b>${esc(shortId(em))}</b>${nm ? ` <span class="muted">${esc(nm)}</span>` : ''} <span class="pill">${ROLE_TXT[r]}</span></span>${isAdmin && em !== OWNER ? `<span class="row-gap"><button class="link" data-act="force-pw" data-email="${esc(em)}">ให้ตั้งรหัสใหม่</button>${em !== user.email ? `<button class="link danger" data-act="rm-member" data-email="${esc(em)}">นำออก</button>` : ''}</span>` : ''}</li>`; }).join('') || '<li class="muted">ยังไม่มีผู้ใช้</li>'}</ul>
-    ${isAdmin ? `<form id="memberAdd" class="grid2"><label class="f"><span>ชื่อผู้ใช้หรืออีเมล</span><input name="uid" required maxlength="80" pattern="[A-Za-z0-9._@\\-]+" placeholder="เช่น guard01 หรือ somchai.s@thaiunion.com" autocapitalize="none"></label>
-      <label class="f"><span>ชื่อที่แสดง</span><input name="nm" maxlength="40" placeholder="เช่น รปภ. สมศักดิ์ กะกลางวัน"></label>
-      <label class="f"><span>บทบาท</span><select name="role"><option value="guards">ผู้ตรวจ (รปภ.)</option><option value="members">สมาชิก (คนในแผนก)</option><option value="admins">ผู้ดูแลระบบ</option></select></label>
+  const own = isOwner(), uf = S.uf || { q: '', role: '', st: '' };
+  const allIds = [...new Set([...access.admins, ...access.members, ...access.guards])].sort((x, y) => (['admins', 'members', 'guards'].indexOf(rawRole(x)) - ['admins', 'members', 'guards'].indexOf(rawRole(y))) || x.localeCompare(y));
+  const RK = [['admins', 'ผู้ดูแลระบบ'], ['members', 'สมาชิก'], ['guards', 'ผู้ตรวจ (รปภ.)']];
+  const urows = allIds.map(em => {
+    const rk = rawRole(em), off = access.disabled.includes(em), lk = em === OWNER;
+    const roleCell = own && !lk ? `<select data-role-for="${esc(em)}" aria-label="บทบาทของ ${esc(niceName(em))}">${RK.map(([k, t]) => `<option value="${k}" ${k === rk ? 'selected' : ''}>${t}</option>`).join('')}</select>` : `<span class="pill">${esc((RK.find(r => r[0] === rk) || [, '—'])[1])}${lk ? ' (หลัก)' : ''}</span>`;
+    const stCell = own && !lk ? `<label class="sw" title="เปิด/ปิดการใช้งาน"><input type="checkbox" data-status-for="${esc(em)}" ${off ? '' : 'checked'}><span></span></label>` : `<span class="muted">${off ? 'ปิดใช้งาน' : 'ใช้งานอยู่'}</span>`;
+    const acts = own && !lk ? `<span class="row-gap"><button class="link" data-act="force-pw" data-email="${esc(em)}">ให้ตั้งรหัสใหม่</button><button class="link danger" data-act="rm-member" data-email="${esc(em)}">นำออก</button></span>` : '';
+    return `<tr data-q="${esc((niceName(em) + ' ' + em).toLowerCase())}" data-r="${rk}" data-s="${off ? 'off' : 'on'}"><td>${roleCell}</td><td><b>${esc(niceName(em))}</b></td><td class="sub" style="font-size:.9rem;color:var(--muted)">${esc(em.endsWith('@' + USER_DOMAIN) ? shortId(em) + ' (บัญชีในระบบ)' : em)}</td><td>${stCell}</td><td class="nw">${acts}</td></tr>`;
+  }).join('');
+  const members = `<div class="card wide members"><h3>จัดการผู้ใช้งาน (${allIds.length})</h3><p class="muted">ชื่อที่แสดงในระบบใช้ชื่อหน้าสุดของอีเมล เช่น paphatsara.srirawan@… แสดงเป็น Paphatsara${own ? '' : ' · การเพิ่ม/ลบ/เปลี่ยนบทบาทและกำหนดสิทธิ์ ทำได้เฉพาะผู้ดูแลหลัก'}</p>
+    <div class="utools"><input id="uQ" type="search" placeholder="ค้นหา ชื่อ / อีเมล" value="${esc(uf.q)}" style="flex:1;min-width:160px"><select id="uRole"><option value="">ทุกบทบาท</option>${RK.map(([k, t]) => `<option value="${k}" ${uf.role === k ? 'selected' : ''}>${t}</option>`).join('')}</select><select id="uSt"><option value="">ทุกสถานะ</option><option value="on" ${uf.st === 'on' ? 'selected' : ''}>ใช้งานอยู่</option><option value="off" ${uf.st === 'off' ? 'selected' : ''}>ปิดใช้งาน</option></select>${own ? '<button class="btn pri sm" data-act="toggle-add-user">+ เพิ่มผู้ใช้งาน</button>' : ''}</div>
+    ${own ? `<form id="memberAdd" class="grid2" ${S.uAdd ? '' : 'hidden'} style="margin-bottom:14px"><label class="f"><span>ชื่อผู้ใช้หรืออีเมล</span><input name="uid" required maxlength="80" pattern="[A-Za-z0-9._@\\-]+" placeholder="เช่น somchai.s@thaiunion.com หรือ guard" autocapitalize="none"></label>
+      <label class="f"><span>บทบาท</span><select name="role"><option value="members">สมาชิก (คนในแผนก)</option><option value="guards">ผู้ตรวจ (รปภ.) — ใช้กับบัญชี รปภ. กลาง</option><option value="admins">ผู้ดูแลระบบ</option></select></label>
       <label class="f span2"><span>รหัสผ่านเริ่มต้น (ผู้ใช้ต้องเปลี่ยนเองตอนเข้าครั้งแรก) เว้นว่างถ้าจะสร้างบัญชีเองใน Firebase</span><input name="pw" type="text" minlength="8" maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="อย่างน้อย 8 ตัว"></label>
-      <div class="f span2" style="justify-content:flex-end"><button class="btn pri">เพิ่มผู้ใช้</button></div></form>` : ''}</div>`;
+      <p class="muted span2" style="margin:0">บัญชี รปภ. กลาง: ใส่ชื่อผู้ใช้สั้นๆ เช่น <b>guard</b> (ไม่ต้องใช้อีเมลบริษัท) เลือกบทบาท "ผู้ตรวจ" รปภ. ทุกคนใช้บัญชีนี้ร่วมกัน แต่ต้องใส่ชื่อตัวเองทุกครั้งที่จองหรือตรวจเช็ค</p>
+      <div class="f span2" style="justify-content:flex-end"><button class="btn pri">เพิ่มผู้ใช้</button></div></form>` : ''}
+    <div class="table-wrap" style="overflow-x:auto"><table class="tbl" id="uTbl"><thead><tr><th>บทบาท</th><th>ชื่อที่แสดง</th><th>อีเมล / ชื่อผู้ใช้</th><th>สถานะ</th><th></th></tr></thead><tbody>${urows || '<tr><td colspan="5" class="muted">ยังไม่มีผู้ใช้</td></tr>'}</tbody></table></div><p class="muted" id="uNone" hidden style="margin-top:8px">ไม่พบผู้ใช้ตามตัวกรอง</p></div>`;
+  const grp = [...new Set(FEATURES.map(f => f.g))];
+  const permCard = own ? `<div class="card wide"><h3>กำหนดสิทธิ์การใช้งาน</h3><p class="muted">เฉพาะผู้ดูแลหลักแก้ได้ ผู้ดูแลระบบมีสิทธิ์ครบทุกข้อ ช่องสีเทาคือสิทธิ์ที่ รปภ. ใช้ไม่ได้ตามการออกแบบ สิทธิ์นี้ควบคุมที่หน้าเว็บของระบบ</p>
+    <div class="table-wrap" style="overflow-x:auto"><table class="tbl" id="permTbl"><thead><tr><th>ฟีเจอร์</th><th style="text-align:center">ผู้ดูแลระบบ</th><th style="text-align:center">สมาชิก</th><th style="text-align:center">ผู้ตรวจ (รปภ.)</th></tr></thead><tbody>
+    ${grp.map(g => `<tr><td colspan="4" style="background:var(--paper2);font-weight:600;color:var(--muted)">${esc(g)}</td></tr>` + FEATURES.filter(f => f.g === g).map(f => {
+      const mv = (perms.member || {})[f.k], gv = (perms.guard || {})[f.k];
+      return `<tr><td>${esc(f.t)}</td><td style="text-align:center"><input type="checkbox" checked disabled aria-label="ผู้ดูแลระบบ"></td><td style="text-align:center"><input type="checkbox" data-perm="member" data-k="${f.k}" ${(mv === undefined ? f.m : mv) ? 'checked' : ''}></td><td style="text-align:center"><input type="checkbox" data-perm="guard" data-k="${f.k}" ${f.gOK ? ((gv === undefined ? f.gd : gv) ? 'checked' : '') : 'disabled'}></td></tr>`;
+    }).join('')).join('')}
+    <tr><td colspan="4" style="background:var(--paper2);font-weight:600;color:var(--muted)">ผู้ใช้และสิทธิ์</td></tr>
+    <tr><td>เพิ่ม/ลบผู้ใช้ เปลี่ยนบทบาท เปิด-ปิดบัญชี กำหนดสิทธิ์</td><td colspan="3" style="text-align:center" class="muted">เฉพาะผู้ดูแลหลัก (${esc(niceName(OWNER))})</td></tr>
+    </tbody></table></div><div class="row-gap" style="margin-top:12px"><button class="btn pri" data-act="save-perms">บันทึกสิทธิ์</button><button class="btn ghost" data-act="reset-perms">คืนค่าเริ่มต้น</button></div></div>` : '';
+  let movesCard = '';
+  if (can('perm.moves')) {
+    const { sched, done } = moveData(), R = S.mvRange || 90, d2 = R >= 3650 ? done : done.filter(x => x.at >= Date.now() - R * 864e5);
+    movesCard = `<div class="card wide"><h3>สรุปการย้ายช่อง (ที่จอดระยะยาว)</h3><p class="muted">กำหนดย้ายล่วงหน้า <b>${sched.length}</b> คน · ย้ายแล้ว <b>${d2.length}</b> ครั้ง</p>
+      <div class="utools"><select id="mvRange" aria-label="ช่วงเวลา">${[[30, '30 วันล่าสุด'], [90, '90 วันล่าสุด'], [365, '1 ปีล่าสุด'], [3650, 'ทั้งหมด']].map(([v, t]) => `<option value="${v}" ${v === R ? 'selected' : ''}>${t}</option>`).join('')}</select>${can('data.export') ? '<button class="btn ghost sm" data-act="export-moves">ส่งออก CSV</button>' : ''}</div>
+      <h4 style="margin:6px 0">กำหนดย้ายล่วงหน้า</h4><div class="table-wrap" style="overflow-x:auto"><table class="tbl"><thead><tr><th>วันที่ย้าย</th><th>ชื่อ-นามสกุล</th><th>ทะเบียน</th><th>จาก</th><th>ไป</th><th>ผู้บันทึก</th></tr></thead><tbody>${sched.map(x => `<tr><td class="nw">${esc(fmtDate(x.date))}</td><td>${esc(x.name)}</td><td class="nw">${esc(x.plate)}</td><td>${esc(x.from)}</td><td>${esc(x.to)}</td><td class="muted">${esc(x.by)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ไม่มีรายการที่กำหนดไว้</td></tr>'}</tbody></table></div>
+      <h4 style="margin:14px 0 6px">ย้ายแล้ว</h4><div class="table-wrap" style="overflow-x:auto;max-height:360px"><table class="tbl"><thead><tr><th>วันเวลา</th><th>ชื่อ-นามสกุล</th><th>ทะเบียน</th><th>จาก</th><th>ไป</th><th>วิธี</th><th>โดย</th></tr></thead><tbody>${d2.map(x => `<tr><td class="nw">${esc(fmtTs(x.at))}</td><td>${esc(x.name)}</td><td class="nw">${esc(x.plate)}</td><td>${esc(x.from)}</td><td>${esc(x.to)}</td><td>${x.auto ? 'อัตโนมัติตามกำหนด' : 'แก้ไขโดยผู้ดูแล'}</td><td class="muted">${esc(x.by)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ยังไม่มีการย้ายในช่วงนี้</td></tr>'}</tbody></table></div>
+      <p class="muted" style="margin-top:8px;font-size:.88rem">ประวัติการย้ายก่อนอัปเดตนี้แสดงเฉพาะที่ระบบย้ายให้อัตโนมัติ การย้ายที่แก้ไขโดยตรงจะบันทึกครบตั้งแต่อัปเดตนี้เป็นต้นไป</p></div>`;
+  }
   const backup = `<div class="card"><h3>สำรองข้อมูล</h3><p class="muted">ดาวน์โหลดไฟล์สำรองเก็บไว้เป็นระยะ ไฟล์มีข้อมูลส่วนบุคคลของพนักงาน เก็บในที่ปลอดภัย</p>
     <div class="row-gap"><button class="btn" data-act="backup">ดาวน์โหลดไฟล์สำรอง</button>${isAdmin ? '<button class="btn ghost" data-act="restore">กู้คืนจากไฟล์สำรอง</button><button class="btn ghost" data-act="relock">ตรวจดัชนีกันจองชน</button>' : ''}</div></div>`;
   const trash = db.trash.slice().sort((a, b) => b.deletedAt - a.deletedAt);
@@ -1965,15 +2024,22 @@ function renderSet() {
       return `<tr><td>${TT[x.type] || x.type}</td><td><b>${esc(it.name)}</b><div class="sub">${esc(it.plate || '')} ${esc(x.zoneName || '')} ${it.slot ? 'ช่อง ' + esc(it.slot) : ''} ${it.date ? fmtRange(it) : ''}</div></td><td class="nw sub">${fmtTs(x.deletedAt)}<br>${esc(x.deletedBy || '')}</td><td class="nw">${left} วัน</td>
         <td class="nw"><button class="link" data-act="restore-trash" data-id="${esc(x.id)}">กู้คืน</button>${isAdmin ? `<button class="link danger" data-act="purge" data-id="${esc(x.id)}">ลบถาวร</button>` : ''}</td></tr>`;
     }).join('')}</tbody></table></div>` : '<p class="muted">ถังขยะว่าง</p>'}</div>`;
-  $('setBody').innerHTML = `<div class="page-head"><h2>ตั้งค่า</h2></div><div class="set-grid">${me}${members}${zones}${backup}${tr}</div>`;
+  $('setBody').innerHTML = `<div class="page-head"><h2>ตั้งค่า</h2></div><div class="set-grid">${me}${members}${permCard}${movesCard}${zones}${backup}${tr}</div>`;
+  if (userFilterFn) userFilterFn();
 }
 
 /* ================= การกระทำ ================= */
 const GUARD_DENY = new Set(['rate-xlsx', 'per-xlsx', 'perm-here', 'new-perm-or-temp', 'edit-perm', 'del-temp', 'del-perm', 'toggle-perm', 'import', 'restore', 'restore-trash', 'purge', 'save-zone', 'del-zone', 'zone-up', 'apply-preset', 'seed-zones', 'relock', 'rm-member', 'force-pw', 'backup', 'export-data', 'export-sum', 'hist']);
 async function act(b) {
   const a = b.dataset.act, id = b.dataset.id;
-  if (isGuard && GUARD_DENY.has(a)) return toast('บัญชีผู้ตรวจทำรายการนี้ไม่ได้');
-  if ((a === 'edit-temp' || a === 'cancel-temp') && !canEditTemp(db.temp.find(x => x.id === id))) return toast('แก้หรือยกเลิกได้เฉพาะรายการที่คุณเพิ่มเอง');
+  if (['rm-member', 'force-pw', 'toggle-add-user', 'save-perms', 'reset-perms'].includes(a) && !isOwner()) return toast('เฉพาะผู้ดูแลหลักเท่านั้น');
+  if (!isAdmin) {
+    if (isGuard && GUARD_DENY.has(a) && !ACT_NEED[a]) return toast('บัญชีผู้ตรวจทำรายการนี้ไม่ได้');
+    if (ACT_NEED[a] && !can(ACT_NEED[a])) return toast('ไม่มีสิทธิ์ทำรายการนี้ ติดต่อผู้ดูแลหลัก');
+    if (a === 'new-perm-or-temp' && !can('temp.add') && !can('perm.manage')) return toast('ไม่มีสิทธิ์ทำรายการนี้ ติดต่อผู้ดูแลหลัก');
+    if (a === 'del-temp' && !isGuard && !canEditTemp(db.temp.find(x => x.id === id))) return toast('ไม่มีสิทธิ์ลบรายการนี้');
+  }
+  if ((a === 'edit-temp' || a === 'cancel-temp') && !isAdmin && !canEditTemp(db.temp.find(x => x.id === id))) return toast('แก้หรือยกเลิกได้เฉพาะรายการที่คุณเพิ่มเอง');
   const z = getZone(S.zone);
   switch (a) {
     case 'stage-bg': if (!S.sel) return; S.sel = null; return keepScroll(renderMap);
@@ -2067,6 +2133,10 @@ async function act(b) {
     case 'save-zone': return saveZone(b);
     case 'del-zone': return delZone(id);
     case 'zone-up': { const i = db.zones.findIndex(x => x.id === id); if (i < 1) return; const zs = db.zones.slice(); [zs[i - 1], zs[i]] = [zs[i], zs[i - 1]]; return writeOps(zs.map((x, k) => ({ kind: 'zone', rec: { ...x, ord: k } }))).catch(() => {}); }
+    case 'toggle-add-user': S.uAdd = !S.uAdd; return renderSet();
+    case 'save-perms': return savePerms(false);
+    case 'reset-perms': if (await askConfirm('คืนค่าสิทธิ์ทุกข้อเป็นค่าเริ่มต้น?', 'คืนค่า')) savePerms(true); return;
+    case 'export-moves': return exportMoves();
     case 'rm-member': return setMember(b.dataset.email, null);
     case 'force-pw': return forcePw(toLogin(b.dataset.email));
     case 'signout': return auth.signOut();
@@ -2186,15 +2256,14 @@ async function setMember(raw, role, name, made, pw) {
   if (!role && !await askConfirm(`นำ <b>${esc(shortId(em))}</b> ออก? จะเข้าระบบไม่ได้อีก (ลบหรือปิดบัญชีใน Firebase ด้วย)`, 'นำออก', true)) return;
   const LISTS = ['admins', 'members', 'guards'];
   if (!fs) {
-    LISTS.forEach(k => { access[k] = access[k].filter(e => e !== em); }); if (role) { access[role].push(em); if (name) access.names[em] = name; } else delete access.names[em];
+    LISTS.forEach(k => { access[k] = access[k].filter(e => e !== em); }); access.disabled = access.disabled.filter(e => e !== em); if (role) access[role].push(em);
     renderSet(); return toast(role ? 'เพิ่มผู้ใช้แล้ว (โหมดสาธิต)' : 'นำออกแล้ว');
   }
-  const F = firebase.firestore.FieldValue, FP = firebase.firestore.FieldPath, ref = fs.doc('config/access');
+  const F = firebase.firestore.FieldValue, ref = fs.doc('config/access');
   try {
-    const args = [];
-    LISTS.forEach(k => args.push(k, k === role ? F.arrayUnion(em) : F.arrayRemove(em)));
-    args.push(new FP('names', em), role ? (name || shortId(em)) : F.delete());
-    await ref.update(...args);
+    const patch = { disabled: F.arrayRemove(em) };
+    LISTS.forEach(k => { patch[k] = k === role ? F.arrayUnion(em) : F.arrayRemove(em); });
+    await ref.set(patch, { merge: true });   // set+merge: ใช้ได้แม้ยังไม่เคยสร้างเอกสารรายชื่อ
     if (!role) return toast('นำออกแล้ว');
     if (made === 'created') return void openDialog({ title: 'สร้างบัญชีแล้ว', body: `<p>เพิ่ม <b>${esc(shortId(em))}</b> และสร้างบัญชีให้แล้ว แจ้งผู้ใช้:</p><ul style="padding-left:20px;margin-top:8px"><li>ชื่อผู้ใช้: <b style="user-select:all">${esc(em)}</b></li><li>รหัสผ่านเริ่มต้น: <b style="user-select:all">${esc(pw)}</b></li></ul><p class="muted" style="margin-top:8px">เข้าครั้งแรกระบบจะให้ผู้ใช้ตั้งรหัสผ่านของตัวเองก่อนใช้งาน</p>`, buttons: [{ label: 'ปิด', value: true, cls: 'pri' }] });
     if (made === 'auth/email-already-in-use') return toast('เพิ่มสิทธิ์แล้ว บัญชีนี้มีอยู่เดิม จึงไม่เปลี่ยนรหัสผ่าน (ใช้ปุ่ม "ให้ตั้งรหัสใหม่" ถ้าต้องการบังคับเปลี่ยน)');
@@ -2292,6 +2361,21 @@ function bindEvents() {
   ['bDate', 'bFrom', 'bTo'].forEach(i => $(i).addEventListener('change', refreshSheetSlots));
   $('importFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importFile(f); });
   $('restoreFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreBackup(f); });
+  function userFilter() {
+    const q = ($('uQ') || {}).value || '', ro = ($('uRole') || {}).value || '', st = ($('uSt') || {}).value || ''; S.uf = { q, role: ro, st };
+    const rows = [...document.querySelectorAll('#uTbl tbody tr[data-q]')]; let n = 0;
+    rows.forEach(r => { const ok = (!q || r.dataset.q.includes(q.trim().toLowerCase())) && (!ro || r.dataset.r === ro) && (!st || r.dataset.s === st); r.hidden = !ok; if (ok) n++; });
+    const none = $('uNone'); if (none) none.hidden = n > 0 || !rows.length;
+  }
+  userFilterFn = userFilter;
+  document.addEventListener('input', e => { if (['uQ', 'uRole', 'uSt'].includes(e.target.id)) userFilter(); });
+  document.addEventListener('change', e => {
+    const t = e.target;
+    if (['uRole', 'uSt'].includes(t.id)) return userFilter();
+    if (t.id === 'mvRange') { S.mvRange = +t.value || 90; return renderSet(); }
+    if (t.dataset && t.dataset.roleFor) return setRole(t.dataset.roleFor, t.value);
+    if (t.dataset && t.dataset.statusFor) return setStatus(t.dataset.statusFor, t.checked);
+  });
   document.addEventListener('submit', e => {
     if (e.target.id === 'zoneAdd') {
       e.preventDefault(); const f = new FormData(e.target), name = String(f.get('name')).trim(), slots = parseSlots(f.get('slots'));
@@ -2344,7 +2428,7 @@ function gate(kind, extra) {
       <button class="btn ghost" style="margin-top:10px" data-act="signout">ออกจากระบบ</button>${extra ? `<p class="err" role="alert">${esc(extra)}</p>` : ''}`;
     setTimeout(() => { const i = document.querySelector('#pwFirst input'); if (i) i.focus(); }, 30);
   }
-  else if (kind === 'denied') B.innerHTML = `<p class="gate-msg">บัญชี <b>${esc(shortId(extra))}</b> ยังไม่มีสิทธิ์เข้าใช้ระบบนี้ แจ้งผู้ดูแลระบบให้เพิ่มชื่อผู้ใช้นี้ในหน้าตั้งค่า แล้วลองเข้าใหม่</p><button class="btn ghost" style="margin-top:14px" data-act="signout">ใช้บัญชีอื่น</button>`;
+  else if (kind === 'denied') B.innerHTML = `<p class="gate-msg">บัญชี <b>${esc(shortId(extra))}</b> ${access.disabled.includes(String(extra || '').toLowerCase()) ? 'ถูกปิดการใช้งาน' : 'ยังไม่มีสิทธิ์เข้าใช้ระบบนี้'} แจ้งผู้ดูแลหลักเพื่อ${access.disabled.includes(String(extra || '').toLowerCase()) ? 'เปิดใช้งานอีกครั้ง' : 'เพิ่มชื่อผู้ใช้นี้ในหน้าตั้งค่า'} แล้วลองเข้าใหม่</p><button class="btn ghost" style="margin-top:14px" data-act="signout">ใช้บัญชีอื่น</button>`;
   else if (kind === 'error') B.innerHTML = `<p class="gate-msg">เชื่อมต่อระบบไม่ได้ ${esc(extra || '')}<br>ตรวจอินเทอร์เน็ตแล้วโหลดหน้าใหม่</p><button class="btn pri" style="margin-top:14px" data-act="reload">โหลดใหม่</button>`;
 }
 async function signIn(f) {
@@ -2380,6 +2464,7 @@ function listen() {
     const wait = Math.min(60, 5 * 2 ** retry++); toast(`ขาดการเชื่อมต่อระบบกลาง จะลองใหม่ใน ${wait} วินาที`);
     setTimeout(listen, wait * 1000);   // เชื่อมต่อใหม่อัตโนมัติ
   }));
+  unsub.push(fs.doc('config/perms').onSnapshot(s => { const d = s.exists ? s.data() : {}; perms = { member: d.member || {}, guard: d.guard || {} }; renderAll(); }, () => {}));
   if (!OPEN) unsub.push(fs.doc('config/access').onSnapshot(s => {
     access = readAccess(s.exists ? s.data() : null);
     if (!applyRole()) return gate('denied', user.email);
@@ -2479,8 +2564,48 @@ async function createAccount(em, pw) {
   } catch (e) { return e.code || 'error'; }
   finally { try { if (sec) await sec.delete(); } catch (x) {} }
 }
+async function setRole(em, key) {
+  if (!isOwner() || em === OWNER || !['admins', 'members', 'guards'].includes(key)) return;
+  const LISTS = ['admins', 'members', 'guards'];
+  if (!fs) { LISTS.forEach(k => { access[k] = access[k].filter(e => e !== em); }); access[key].push(em); renderSet(); return toast('เปลี่ยนบทบาทแล้ว (โหมดในเครื่อง)'); }
+  const F = firebase.firestore.FieldValue, patch = {}; LISTS.forEach(k => { patch[k] = k === key ? F.arrayUnion(em) : F.arrayRemove(em); });
+  try { await fs.doc('config/access').set(patch, { merge: true }); toast('เปลี่ยนบทบาทของ ' + niceName(em) + ' แล้ว'); } catch (e) { writeErr(e); }
+}
+async function setStatus(em, on) {
+  if (!isOwner() || em === OWNER) return;
+  if (!fs) { access.disabled = access.disabled.filter(e => e !== em); if (!on) access.disabled.push(em); renderSet(); return toast(on ? 'เปิดใช้งานแล้ว' : 'ปิดใช้งานแล้ว'); }
+  const F = firebase.firestore.FieldValue;
+  try { await fs.doc('config/access').set({ disabled: on ? F.arrayRemove(em) : F.arrayUnion(em) }, { merge: true }); toast((on ? 'เปิดใช้งาน ' : 'ปิดใช้งาน ') + niceName(em) + ' แล้ว'); } catch (e) { writeErr(e); }
+}
+async function savePerms(reset) {
+  if (!isOwner()) return;
+  const next = { member: {}, guard: {} };
+  if (!reset) document.querySelectorAll('#permTbl input[data-perm]').forEach(c => { if (!c.disabled) next[c.dataset.perm][c.dataset.k] = c.checked; });
+  perms = next;
+  if (!fs) { renderSet(); return toast(reset ? 'คืนค่าเริ่มต้นแล้ว (โหมดในเครื่อง)' : 'บันทึกสิทธิ์แล้ว (โหมดในเครื่อง)'); }
+  try { await fs.doc('config/perms').set(next); toast(reset ? 'คืนค่าสิทธิ์เริ่มต้นแล้ว' : 'บันทึกสิทธิ์แล้ว'); renderAll(); } catch (e) { writeErr(e); }
+}
+function moveData() {   // สรุปการย้ายช่องของที่จอดระยะยาว: กำหนดล่วงหน้า (move) + ย้ายแล้ว (จากประวัติ)
+  const sched = db.permanent.filter(p => p.active && hasMove(p)).map(p => ({ name: p.name, plate: p.plate, from: `${zoneName(p.zone)} ${p.slot}`.trim(), to: `${zoneName(moveZone(p))} ${p.move.slot}`.trim(), date: p.move.date, by: p.updatedBy || '' })).sort((a, b) => a.date.localeCompare(b.date));
+  const done = [];
+  db.permanent.forEach(p => (p.log || []).forEach(l => {
+    let from, to, auto = false;
+    if (l.mv) { from = `${l.mv.fz || ''} ${l.mv.fs || ''}`.trim(); to = `${l.mv.tz || ''} ${l.mv.ts || ''}`.trim(); auto = !!l.mv.auto; }
+    else { const m = /^ย้ายช่องอัตโนมัติ (.+) → (.+)$/.exec(l.a || ''); if (!m) return; from = m[1]; to = m[2]; auto = true; }
+    done.push({ at: l.at, name: p.name, plate: p.plate, from, to, by: l.by || '', auto });
+  }));
+  done.sort((a, b) => b.at - a.at);
+  return { sched, done };
+}
+function exportMoves() {
+  const { sched, done } = moveData(), rows = [['สถานะ', 'วันที่', 'ชื่อ-นามสกุล', 'ทะเบียนรถ', 'จาก', 'ไป', 'วิธี', 'ผู้บันทึก']];
+  sched.forEach(x => rows.push(['กำหนดย้ายล่วงหน้า', dmy(x.date), x.name, x.plate, x.from, x.to, 'ตามกำหนดการ', x.by]));
+  done.forEach(x => rows.push(['ย้ายแล้ว', fmtTs(x.at), x.name, x.plate, x.from, x.to, x.auto ? 'อัตโนมัติตามกำหนด' : 'แก้ไขโดยผู้ดูแล', x.by]));
+  download(`สรุปย้ายช่องระยะยาว-${today()}.csv`, toCSV(rows), 'text/csv;charset=utf-8');
+}
 async function addMember(f) {
-  const raw = String(f.get('uid') || '').trim(), role = f.get('role'), nm = String(f.get('nm') || '').trim(), pw = String(f.get('pw') || ''), em = toLogin(raw);
+  if (!isOwner()) return toast('เฉพาะผู้ดูแลหลักเท่านั้น');
+  const raw = String(f.get('uid') || '').trim(), role = f.get('role'), nm = '', pw = String(f.get('pw') || ''), em = toLogin(raw);
   if (!raw || !/^[a-z0-9._%+\-]+@[a-z0-9.\-]+$/.test(em)) return toast('ชื่อผู้ใช้/อีเมลใช้ได้เฉพาะ a-z 0-9 . _ - @');
   if (em === OWNER) return toast('บัญชีนี้เป็นผู้ดูแลหลักอยู่แล้ว');
   if (pw && pw.length < 8) return toast('รหัสผ่านเริ่มต้นต้องมีอย่างน้อย 8 ตัว');
