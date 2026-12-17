@@ -781,6 +781,7 @@ function slotPlan(z, sl, d) {   // กำหนดการล่วงหน้
   if (h && hasMove(h) && d < h.move.date && h.zone === z.id && normSlot(h.slot) === k) out.push({ d: h.move.date, t: 'mv', p: h, html: `<b>ถึง ${fmtDate(addDays(h.move.date, -1))}</b> ${esc(khun(h.name))} แล้วย้ายไป${zTxt(moveZone(h), h.move.slot)}` });
   else if (h && h.endDate) out.push({ d: h.endDate, t: 'out', p: h, html: `<b>ถึง ${fmtDate(h.endDate)}</b> ${esc(khun(h.name))} (คืนช่องอัตโนมัติ)` });
   P.filter(q => q !== h && hasMove(q) && moveZone(q) === z.id && normSlot(q.move.slot) === k && d < q.move.date && permOn(q, q.move.date)).forEach(q => out.push({ d: q.move.date, t: 'in', p: q, html: `<b>ตั้งแต่ ${fmtDate(q.move.date)}</b> ${esc(khun(q.name))} ย้ายมาจาก${zTxt(q.zone, q.slot)}${q.endDate ? ' ถึง ' + fmtDate(q.endDate) : ''}` }));
+  db.queue.filter(e => e.assign && e.assign.zone === z.id && normSlot(e.assign.slot) === k && d < e.assign.date).forEach(e => out.push({ d: e.assign.date, t: 'in', p: e, html: `<b>ตั้งแต่ ${fmtDate(e.assign.date)}</b> ${esc(khun(e.name))} จอดต่อ (จองจากคิวรอ)` }));
   return out.sort((a, b) => a.d.localeCompare(b.d));
 }
 const planBox = (z, sl, d) => { const l = slotPlan(z, sl, d); return l.length ? `<div class="plan-box"><h4>📅 กำหนดการช่องนี้</h4><ul>${l.map(x => `<li>${x.html}</li>`).join('')}</ul></div>` : ''; };
