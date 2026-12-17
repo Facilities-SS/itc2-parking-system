@@ -1,0 +1,55 @@
+rules_version = '2';
+// กฎ Firestore ของระบบที่จอดรถ ITC2 (เขียนใหม่หลังไฟล์เดิมสูญหาย — ตรวจทานก่อนกด Publish)
+// ผู้ดูแลหลักต้องตรงกับ OWNER ใน app.js
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null && request.auth.token.email != null; }
+    function me() { return request.auth.token.email.lower(); }
+    function accessDoc() { return get(/databases/$(database)/documents/config/access).data; }
+    function hasAccess() { return exists(/databases/$(database)/documents/config/access); }
+    function inList(k) { return hasAccess() && (k in accessDoc()) && (me() in accessDoc()[k]); }
+
+    function isOwner()  { return signedIn() && me() == 'paphatsara.srirawan@thaiunion.com'; }
+    function isAdmin()  { return isOwner() || (signedIn() && inList('admins')); }
+    function isMember() { return isAdmin() || (signedIn() && inList('members')); }
+    function isGuard()  { return signedIn() && inList('guards'); }
+    function isStaff()  { return isMember() || isGuard(); }
+
+    // ผู้ดูแล/สมาชิก แก้ได้ทุกรายการ  รปภ. เพิ่มรถชั่วคราวและบันทึกตรวจได้ แก้ได้เฉพาะรายการที่ตัวเองเพิ่ม
+    function guardOwnTemp(d) { return (d.docKind == 'temp' || d.docKind == 'trash') && d.createdAcct == me(); }
+    function guardMay() {
+      return isGuard() && (
+        request.resource.data.docKind == 'check' ||
+        (guardOwnTemp(request.resource.data) && (resource == null || guardOwnTemp(resource.data)))
+      );
+    }
+
+    match /parkings/{id} {
+      allow read: if isStaff();
+      allow create, update: if isMember() || guardMay();
+      allow delete: if isMember() || (isGuard() && resource.data.docKind in ['temp', 'trash'] && resource.data.createdAcct == me());
+    }
+
+    // ดัชนีกันจองชน (ใช้ในธุรกรรมจอง)
+    match /locks/{id} {
+      allow read, write: if isStaff();
+    }
+
+    // รายชื่อสิทธิ์: ทุกคนที่มีสิทธิ์อ่านได้ แก้ได้เฉพาะผู้ดูแล
+    match /config/{doc} {
+      allow read: if isStaff();
+      allow write: if isAdmin();
+    }
+
+    // สถานะ "ตั้งรหัสผ่านเองแล้ว": ผู้ใช้สร้างของตัวเองได้ครั้งเดียว ผู้ดูแลลบเพื่อบังคับให้ตั้งรหัสใหม่
+    match /pwset/{em} {
+      allow read: if signedIn() && (em == me() || isAdmin());
+      allow create: if signedIn() && em == me() && request.resource.data.keys().hasOnly(['at', 'by']);
+      allow delete: if isAdmin();
+      allow update: if false;
+    }
+
+    match /{path=**} { allow read, write: if false; }
+  }
+}

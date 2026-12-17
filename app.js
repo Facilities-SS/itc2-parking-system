@@ -24,8 +24,11 @@ const TAG_TXT = { vip: 'ลูกค้า VIP', exec: 'ผู้บริหา
 const COMPANY_MAP = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent('บริษัท ไอ-เทล คอร์ปอเรชั่น จำกัด (มหาชน) สมุทรสาคร');
 const ST_TXT = { now: 'กำลังจอด', today: 'จะเข้าวันนี้', upcoming: 'จองล่วงหน้า', expired: 'สิ้นสุดแล้ว', cancelled: 'ยกเลิก' };
 const DEMO = new URLSearchParams(location.search).has('demo');
-/* โหมดเปิดใช้งานโดยไม่ต้องล็อกอิน (ชั่วคราว) — ต้องการกลับไปใช้ล็อกอินเดิม: เปลี่ยนเป็น false หรือเปิดลิงก์ด้วย ?login=1 */
-const OPEN = !new URLSearchParams(location.search).has('login');
+/* ผู้ดูแลหลัก: เป็นผู้ดูแลระบบเสมอ (แม้ config/access ว่างหรือถูกลบ) และนำออกจากระบบไม่ได้
+   ต้องตรงกับค่าในไฟล์ firestore.rules */
+const OWNER = 'paphatsara.srirawan@thaiunion.com';
+/* โหมดฉุกเฉินไม่ต้องล็อกอิน: ใช้เฉพาะเมื่อเปิดลิงก์ต่อท้าย ?open=1 (ปกติปิด ต้องล็อกอินทุกครั้ง) */
+const OPEN = new URLSearchParams(location.search).has('open');
 
 /* ================= ตัวช่วย ================= */
 const $ = id => document.getElementById(id);
@@ -84,14 +87,18 @@ function slotsText(slots) {
 /* ================= สถานะ ================= */
 let docs = new Map();                 // id -> เอกสารดิบ (แหล่งข้อมูลจริง)
 let db = { zones: [], permanent: [], temp: [], trash: [], checks: [], reg: [] };
-let user = null, isAdmin = false, isGuard = false, access = { members: [], admins: [], guards: [], names: {} };
+let user = null, isAdmin = false, isGuard = false, access = { members: [], admins: [OWNER], guards: [], names: {} };
 /* บัญชีผู้ใช้: ล็อกอินด้วยชื่อผู้ใช้ + รหัสผ่าน (Firebase Email/Password) ผู้ดูแลสร้างบัญชีให้ใน Firebase Console
    ชื่อผู้ใช้ที่ไม่มี @ จะถูกแปลงเป็น <ชื่อ>@parking.local ภายในระบบ (ไม่มีการส่งอีเมลจริง) */
 const USER_DOMAIN = 'parking.local';
 const toLogin = u => { u = String(u || '').trim().toLowerCase(); return u.includes('@') ? u : `${u}@${USER_DOMAIN}`; };
 const shortId = em => { em = String(em || ''); return em.endsWith('@' + USER_DOMAIN) ? em.slice(0, -(USER_DOMAIN.length + 1)) : em; };
 const ROLE_TXT = { admin: 'ผู้ดูแลระบบ', member: 'สมาชิก', guard: 'ผู้ตรวจ (รปภ.)' };
-function readAccess(d) { d = d || {}; return { members: d.members || [], admins: d.admins || [], guards: d.guards || [], names: d.names || {} }; }
+function readAccess(d) {
+  d = d || {}; const admins = [...(d.admins || [])]; if (!admins.includes(OWNER)) admins.unshift(OWNER);
+  const names = { ...(d.names || {}) }; if (!names[OWNER]) names[OWNER] = 'ภาพัชสรา ศรีระวัน (ผู้ดูแลหลัก)';
+  return { members: (d.members || []).filter(e => e !== OWNER), admins, guards: (d.guards || []).filter(e => e !== OWNER), names };
+}
 function roleOf(em) { em = String(em || '').toLowerCase(); return access.admins.includes(em) ? 'admin' : access.members.includes(em) ? 'member' : access.guards.includes(em) ? 'guard' : ''; }
 function applyRole() { const r = roleOf(user && user.email); isAdmin = r === 'admin'; isGuard = r === 'guard'; document.body.classList.toggle('as-guard', isGuard); return r; }
 const GUARD_TABS = ['map', 'today', 'chk', 'set'];
@@ -1942,11 +1949,12 @@ function renderSet() {
     ${isAdmin ? `<form id="zoneAdd" class="zedit"><div class="zf"><label>ชื่อสถานที่ใหม่<input name="name" maxlength="60" required></label><label>หมายเลขช่อง (เว้นว่าง = จอดอิสระ)<input name="slots" placeholder="1-10"></label><label>ความจุถ้าจอดอิสระ<input name="cap" type="number" min="1" value="10"></label></div><div class="zfoot"><span></span><button class="btn pri sm">เพิ่มสถานที่</button></div></form>` : ''}</div>`;
   const allIds = [...new Set([...access.admins, ...access.members, ...access.guards])].sort((x, y) => (['admin', 'member', 'guard'].indexOf(roleOf(x)) - ['admin', 'member', 'guard'].indexOf(roleOf(y))) || x.localeCompare(y));
   const members = `<div class="card members"><h3>ผู้ใช้ที่เข้าระบบได้ (${allIds.length})</h3><p class="muted">ล็อกอินด้วยชื่อผู้ใช้และรหัสผ่าน ผู้ตรวจ (รปภ.) ดูผังและบันทึกตรวจเช็คได้อย่างเดียว ไม่เห็นรหัสพนักงาน${isAdmin ? ' เพิ่มชื่อที่นี่แล้วสร้างบัญชีใน Firebase ด้วยชื่อเดียวกัน' : ''}</p>
-    <ul>${allIds.map(em => { const r = roleOf(em), nm = access.names[em]; return `<li><span><b>${esc(shortId(em))}</b>${nm ? ` <span class="muted">${esc(nm)}</span>` : ''} <span class="pill">${ROLE_TXT[r]}</span></span>${isAdmin && em !== user.email ? `<button class="link danger" data-act="rm-member" data-email="${esc(em)}">นำออก</button>` : ''}</li>`; }).join('') || '<li class="muted">ยังไม่มีผู้ใช้</li>'}</ul>
-    ${isAdmin ? `<form id="memberAdd" class="grid2"><label class="f"><span>ชื่อผู้ใช้</span><input name="uid" required maxlength="40" pattern="[A-Za-z0-9._@\\-]+" placeholder="เช่น guard01 หรือ somchai" autocapitalize="none"></label>
+    <ul>${allIds.map(em => { const r = roleOf(em), nm = access.names[em]; return `<li><span><b>${esc(shortId(em))}</b>${nm ? ` <span class="muted">${esc(nm)}</span>` : ''} <span class="pill">${ROLE_TXT[r]}</span></span>${isAdmin && em !== OWNER ? `<span class="row-gap"><button class="link" data-act="force-pw" data-email="${esc(em)}">ให้ตั้งรหัสใหม่</button>${em !== user.email ? `<button class="link danger" data-act="rm-member" data-email="${esc(em)}">นำออก</button>` : ''}</span>` : ''}</li>`; }).join('') || '<li class="muted">ยังไม่มีผู้ใช้</li>'}</ul>
+    ${isAdmin ? `<form id="memberAdd" class="grid2"><label class="f"><span>ชื่อผู้ใช้หรืออีเมล</span><input name="uid" required maxlength="80" pattern="[A-Za-z0-9._@\\-]+" placeholder="เช่น guard01 หรือ somchai.s@thaiunion.com" autocapitalize="none"></label>
       <label class="f"><span>ชื่อที่แสดง</span><input name="nm" maxlength="40" placeholder="เช่น รปภ. สมศักดิ์ กะกลางวัน"></label>
       <label class="f"><span>บทบาท</span><select name="role"><option value="guards">ผู้ตรวจ (รปภ.)</option><option value="members">สมาชิก (คนในแผนก)</option><option value="admins">ผู้ดูแลระบบ</option></select></label>
-      <div class="f" style="justify-content:flex-end"><button class="btn pri">เพิ่มผู้ใช้</button></div></form>` : ''}</div>`;
+      <label class="f span2"><span>รหัสผ่านเริ่มต้น (ผู้ใช้ต้องเปลี่ยนเองตอนเข้าครั้งแรก) เว้นว่างถ้าจะสร้างบัญชีเองใน Firebase</span><input name="pw" type="text" minlength="8" maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="อย่างน้อย 8 ตัว"></label>
+      <div class="f span2" style="justify-content:flex-end"><button class="btn pri">เพิ่มผู้ใช้</button></div></form>` : ''}</div>`;
   const backup = `<div class="card"><h3>สำรองข้อมูล</h3><p class="muted">ดาวน์โหลดไฟล์สำรองเก็บไว้เป็นระยะ ไฟล์มีข้อมูลส่วนบุคคลของพนักงาน เก็บในที่ปลอดภัย</p>
     <div class="row-gap"><button class="btn" data-act="backup">ดาวน์โหลดไฟล์สำรอง</button>${isAdmin ? '<button class="btn ghost" data-act="restore">กู้คืนจากไฟล์สำรอง</button><button class="btn ghost" data-act="relock">ตรวจดัชนีกันจองชน</button>' : ''}</div></div>`;
   const trash = db.trash.slice().sort((a, b) => b.deletedAt - a.deletedAt);
@@ -1961,7 +1969,7 @@ function renderSet() {
 }
 
 /* ================= การกระทำ ================= */
-const GUARD_DENY = new Set(['rate-xlsx', 'per-xlsx', 'perm-here', 'new-perm-or-temp', 'edit-perm', 'del-temp', 'del-perm', 'toggle-perm', 'import', 'restore', 'restore-trash', 'purge', 'save-zone', 'del-zone', 'zone-up', 'apply-preset', 'seed-zones', 'relock', 'rm-member', 'backup', 'export-data', 'export-sum', 'hist']);
+const GUARD_DENY = new Set(['rate-xlsx', 'per-xlsx', 'perm-here', 'new-perm-or-temp', 'edit-perm', 'del-temp', 'del-perm', 'toggle-perm', 'import', 'restore', 'restore-trash', 'purge', 'save-zone', 'del-zone', 'zone-up', 'apply-preset', 'seed-zones', 'relock', 'rm-member', 'force-pw', 'backup', 'export-data', 'export-sum', 'hist']);
 async function act(b) {
   const a = b.dataset.act, id = b.dataset.id;
   if (isGuard && GUARD_DENY.has(a)) return toast('บัญชีผู้ตรวจทำรายการนี้ไม่ได้');
@@ -2060,6 +2068,7 @@ async function act(b) {
     case 'del-zone': return delZone(id);
     case 'zone-up': { const i = db.zones.findIndex(x => x.id === id); if (i < 1) return; const zs = db.zones.slice(); [zs[i - 1], zs[i]] = [zs[i], zs[i - 1]]; return writeOps(zs.map((x, k) => ({ kind: 'zone', rec: { ...x, ord: k } }))).catch(() => {}); }
     case 'rm-member': return setMember(b.dataset.email, null);
+    case 'force-pw': return forcePw(toLogin(b.dataset.email));
     case 'signout': return auth.signOut();
     case 'demo-reset': if (await askConfirm('ล้างข้อมูลสาธิตและเริ่มใหม่?', 'ล้างข้อมูล', true)) { localStorage.removeItem(DEMO_KEY); location.reload(); } return;
     case 'signin': return;
@@ -2172,8 +2181,8 @@ async function restoreBackup(f) {
     toast('กู้คืนข้อมูลแล้ว');
   } catch (e) { toast(e === 0 ? 'ไฟล์สำรองไม่ถูกต้อง' : 'กู้คืนไม่สำเร็จ'); }
 }
-async function setMember(raw, role, name) {
-  const em = toLogin(raw); if (!raw || !/^[a-z0-9._%+\-]+@[a-z0-9.\-]+$/.test(em)) return toast('ชื่อผู้ใช้ใช้ได้เฉพาะ a-z 0-9 . _ -');
+async function setMember(raw, role, name, made, pw) {
+  const em = toLogin(raw); if (em === OWNER) return toast('นำผู้ดูแลหลักออกไม่ได้'); if (!raw || !/^[a-z0-9._%+\-]+@[a-z0-9.\-]+$/.test(em)) return toast('ชื่อผู้ใช้ใช้ได้เฉพาะ a-z 0-9 . _ -');
   if (!role && !await askConfirm(`นำ <b>${esc(shortId(em))}</b> ออก? จะเข้าระบบไม่ได้อีก (ลบหรือปิดบัญชีใน Firebase ด้วย)`, 'นำออก', true)) return;
   const LISTS = ['admins', 'members', 'guards'];
   if (!fs) {
@@ -2187,15 +2196,17 @@ async function setMember(raw, role, name) {
     args.push(new FP('names', em), role ? (name || shortId(em)) : F.delete());
     await ref.update(...args);
     if (!role) return toast('นำออกแล้ว');
-    openDialog({ title: 'ขั้นต่อไป: สร้างบัญชีใน Firebase', body: `<p>เพิ่ม <b>${esc(shortId(em))}</b> ในรายชื่อแล้ว ต้องสร้างบัญชีให้ด้วย ถึงจะล็อกอินได้</p>
-      <ol style="padding-left:20px;margin-top:8px"><li>เปิด Firebase Console > Authentication > Users</li><li>กด <b>Add user</b></li><li>Email ใส่ <b style="user-select:all">${esc(em)}</b></li><li>Password ตั้งรหัสผ่านอย่างน้อย 8 ตัว แล้วกด Add user</li><li>แจ้งผู้ใช้: ชื่อผู้ใช้ <b>${esc(shortId(em))}</b> และรหัสผ่านที่ตั้ง</li></ol>`,
+    if (made === 'created') return void openDialog({ title: 'สร้างบัญชีแล้ว', body: `<p>เพิ่ม <b>${esc(shortId(em))}</b> และสร้างบัญชีให้แล้ว แจ้งผู้ใช้:</p><ul style="padding-left:20px;margin-top:8px"><li>ชื่อผู้ใช้: <b style="user-select:all">${esc(em)}</b></li><li>รหัสผ่านเริ่มต้น: <b style="user-select:all">${esc(pw)}</b></li></ul><p class="muted" style="margin-top:8px">เข้าครั้งแรกระบบจะให้ผู้ใช้ตั้งรหัสผ่านของตัวเองก่อนใช้งาน</p>`, buttons: [{ label: 'ปิด', value: true, cls: 'pri' }] });
+    if (made === 'auth/email-already-in-use') return toast('เพิ่มสิทธิ์แล้ว บัญชีนี้มีอยู่เดิม จึงไม่เปลี่ยนรหัสผ่าน (ใช้ปุ่ม "ให้ตั้งรหัสใหม่" ถ้าต้องการบังคับเปลี่ยน)');
+    const why = made && made !== 'created' ? `<p class="err">สร้างบัญชีจากหน้านี้ไม่สำเร็จ (${esc(made)})${made === 'auth/admin-restricted-operation' || made === 'auth/operation-not-allowed' ? ' ใน Firebase Authentication ปิดการสมัครใหม่ไว้ จึงต้องสร้างด้วยมือ' : ''}</p>` : '';
+    openDialog({ title: 'ขั้นต่อไป: สร้างบัญชีใน Firebase', body: `${why}<p>เพิ่ม <b>${esc(shortId(em))}</b> ในรายชื่อแล้ว ต้องสร้างบัญชีให้ด้วย ถึงจะล็อกอินได้</p>
+      <ol style="padding-left:20px;margin-top:8px"><li>เปิด Firebase Console > Authentication > Users</li><li>กด <b>Add user</b></li><li>Email ใส่ <b style="user-select:all">${esc(em)}</b></li><li>Password ตั้งรหัสผ่านเริ่มต้นอย่างน้อย 8 ตัว แล้วกด Add user</li><li>แจ้งผู้ใช้ชื่อผู้ใช้และรหัสผ่านนั้น ระบบจะให้ผู้ใช้ตั้งรหัสเองตอนเข้าครั้งแรก</li></ol>`,
       buttons: [{ label: 'ปิด', value: false }, { label: 'เปิด Firebase Console', value: true, cls: 'pri' }] }).then(v => { if (v) window.open(`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/users`, '_blank', 'noopener'); });
   } catch (e) { writeErr(e); }
 }
 async function changePassword(f) {
   const cur = f.get('cur'), nw = f.get('nw'), nw2 = f.get('nw2');
-  if (nw.length < 8) return toast('รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัว');
-  if (nw !== nw2) return toast('รหัสผ่านใหม่ทั้งสองช่องไม่ตรงกัน');
+  const bad = pwProblem(nw, nw2, cur); if (bad) return toast(bad);
   if (!fs) return toast('โหมดสาธิต: เปลี่ยนรหัสผ่านจริงไม่ได้');
   try {
     const u = auth.currentUser;
@@ -2290,7 +2301,8 @@ function bindEvents() {
     }
     if (e.target.id === 'ckForm') { e.preventDefault(); const f = new FormData(e.target); if (S.cSlot) saveCheck(S.cSlot, { seen: String(f.get('seen') || '').trim(), note: String(f.get('note') || '').trim() }).then(ok => { if (ok) toast('บันทึกแล้ว'); renderCheck(); }); return; }
     if (e.target.id === 'insForm') { e.preventDefault(); closeDlg(true); return; }
-    if (e.target.id === 'memberAdd') { e.preventDefault(); const f = new FormData(e.target); setMember(f.get('uid'), f.get('role'), String(f.get('nm') || '').trim()); e.target.reset(); }
+    if (e.target.id === 'memberAdd') { e.preventDefault(); const f = new FormData(e.target); addMember(f); e.target.reset(); }
+    if (e.target.id === 'pwFirst') { e.preventDefault(); firstChange(new FormData(e.target)); }
     if (e.target.id === 'pwForm') { e.preventDefault(); changePassword(new FormData(e.target)); }
     if (e.target.id === 'loginForm') { e.preventDefault(); signIn(new FormData(e.target)); }
   });
@@ -2321,6 +2333,16 @@ function gate(kind, extra) {
       <button class="btn pri" id="lgBtn">เข้าสู่ระบบ</button></form>
       <p class="gate-msg">ใช้ชื่อผู้ใช้และรหัสผ่านที่ผู้ดูแลระบบของแผนกออกให้ ลืมรหัสผ่าน ติดต่อผู้ดูแลระบบ</p>${extra ? `<p class="err" role="alert">${esc(extra)}</p>` : ''}`;
     setTimeout(() => { const i = $('lgUser'); if (i) i.focus(); }, 30);
+  }
+  else if (kind === 'changepw') {
+    B.innerHTML = `<form id="pwFirst" class="login" autocomplete="off">
+      <p class="gate-msg" style="margin:0">เข้าสู่ระบบครั้งแรกด้วย <b>${esc(shortId(user && user.email))}</b> กรุณาตั้งรหัสผ่านของตัวเองก่อนใช้งาน</p>
+      <label class="f"><span>รหัสผ่านเริ่มต้น (ที่ผู้ดูแลให้)</span><input name="cur" type="password" required autocomplete="current-password" maxlength="128"></label>
+      <label class="f"><span>รหัสผ่านใหม่ (8 ตัวขึ้นไป มีตัวอักษรและตัวเลข)</span><input name="nw" type="password" minlength="8" required autocomplete="new-password" maxlength="128"></label>
+      <label class="f"><span>ยืนยันรหัสผ่านใหม่</span><input name="nw2" type="password" minlength="8" required autocomplete="new-password" maxlength="128"></label>
+      <button class="btn pri" id="pwFirstBtn">บันทึกและเข้าใช้งาน</button></form>
+      <button class="btn ghost" style="margin-top:10px" data-act="signout">ออกจากระบบ</button>${extra ? `<p class="err" role="alert">${esc(extra)}</p>` : ''}`;
+    setTimeout(() => { const i = document.querySelector('#pwFirst input'); if (i) i.focus(); }, 30);
   }
   else if (kind === 'denied') B.innerHTML = `<p class="gate-msg">บัญชี <b>${esc(shortId(extra))}</b> ยังไม่มีสิทธิ์เข้าใช้ระบบนี้ แจ้งผู้ดูแลระบบให้เพิ่มชื่อผู้ใช้นี้ในหน้าตั้งค่า แล้วลองเข้าใหม่</p><button class="btn ghost" style="margin-top:14px" data-act="signout">ใช้บัญชีอื่น</button>`;
   else if (kind === 'error') B.innerHTML = `<p class="gate-msg">เชื่อมต่อระบบไม่ได้ ${esc(extra || '')}<br>ตรวจอินเทอร์เน็ตแล้วโหลดหน้าใหม่</p><button class="btn pri" style="margin-top:14px" data-act="reload">โหลดใหม่</button>`;
@@ -2415,8 +2437,57 @@ function startCloud() {
       access = readAccess(s.exists ? s.data() : null);
     } catch (e) { if (e.code === 'permission-denied') return gate('denied', user.email); if (!offlineErr(e)) return gate('error', '(' + (e.code || e.message) + ')'); }
     if (!applyRole()) return gate('denied', user.email);
-    setNet('wait'); enterApp(); listen();
+    let must = false;   // ยังไม่เคยตั้งรหัสผ่านเอง (ไม่มีเอกสาร pwset/<อีเมล>) ต้องเปลี่ยนก่อนใช้งาน
+    try { must = !(await fs.doc('pwset/' + user.email).get()).exists; } catch (e) { if (!offlineErr(e)) console.warn('pwset check failed', e && e.code); }
+    if (must) return gate('changepw');
+    goApp();
   });
+}
+function goApp() { setNet('wait'); enterApp(); listen(); }
+function pwProblem(nw, nw2, cur) {
+  if (nw.length < 8) return 'รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัว';
+  if (!/[A-Za-z\u0E00-\u0E7F]/.test(nw) || !/\d/.test(nw)) return 'รหัสผ่านใหม่ต้องมีทั้งตัวอักษรและตัวเลข';
+  if (nw !== nw2) return 'รหัสผ่านใหม่ทั้งสองช่องไม่ตรงกัน';
+  if (cur !== undefined && nw === cur) return 'รหัสผ่านใหม่ต้องไม่ซ้ำกับรหัสเริ่มต้น';
+  return '';
+}
+async function firstChange(f) {
+  const cur = String(f.get('cur') || ''), nw = String(f.get('nw') || ''), nw2 = String(f.get('nw2') || '');
+  const bad = pwProblem(nw, nw2, cur); if (bad) return gate('changepw', bad);
+  const btn = $('pwFirstBtn'); if (btn) { btn.disabled = true; btn.textContent = 'กำลังบันทึก…'; }
+  try {
+    const u = auth.currentUser;
+    await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email, cur));
+    await u.updatePassword(nw);
+  } catch (e) {
+    return gate('changepw', ['auth/wrong-password', 'auth/invalid-credential', 'auth/invalid-login-credentials'].includes(e.code) ? 'รหัสผ่านเริ่มต้นไม่ถูกต้อง' : e.code === 'auth/weak-password' ? 'รหัสผ่านใหม่คาดเดาง่ายเกินไป' : e.code === 'auth/too-many-requests' ? 'ลองผิดหลายครั้ง รอสักครู่แล้วลองใหม่' : 'เปลี่ยนรหัสผ่านไม่สำเร็จ (' + (e.code || e.message) + ')');
+  }
+  try { await fs.doc('pwset/' + user.email).set({ at: Date.now(), by: user.email }); }
+  catch (e) { console.error(e); toast('เปลี่ยนรหัสผ่านแล้ว แต่บันทึกสถานะไม่สำเร็จ (ตรวจว่าเผยแพร่ firestore.rules รุ่นล่าสุดแล้ว) ครั้งหน้าอาจถูกขอให้เปลี่ยนอีก'); }
+  toast('ตั้งรหัสผ่านใหม่แล้ว'); goApp();
+}
+/* ผู้ดูแลสร้างบัญชีให้ผู้ใช้ด้วยรหัสผ่านเริ่มต้น ผ่านแอป Firebase ตัวที่สอง เพื่อไม่ให้ผู้ดูแลหลุดจากบัญชีตัวเอง */
+async function createAccount(em, pw) {
+  let sec;
+  try {
+    sec = firebase.apps.find(a => a.name === 'acct') || firebase.initializeApp(firebaseConfig, 'acct');
+    await sec.auth().createUserWithEmailAndPassword(em, pw);
+    await sec.auth().signOut();
+    return 'created';
+  } catch (e) { return e.code || 'error'; }
+  finally { try { if (sec) await sec.delete(); } catch (x) {} }
+}
+async function addMember(f) {
+  const raw = String(f.get('uid') || '').trim(), role = f.get('role'), nm = String(f.get('nm') || '').trim(), pw = String(f.get('pw') || ''), em = toLogin(raw);
+  if (!raw || !/^[a-z0-9._%+\-]+@[a-z0-9.\-]+$/.test(em)) return toast('ชื่อผู้ใช้/อีเมลใช้ได้เฉพาะ a-z 0-9 . _ - @');
+  if (em === OWNER) return toast('บัญชีนี้เป็นผู้ดูแลหลักอยู่แล้ว');
+  if (pw && pw.length < 8) return toast('รหัสผ่านเริ่มต้นต้องมีอย่างน้อย 8 ตัว');
+  const made = fs && pw ? await createAccount(em, pw) : '';
+  return setMember(raw, role, nm, made, pw);
+}
+async function forcePw(em) {
+  if (!await askConfirm(`ให้ <b>${esc(shortId(em))}</b> ตั้งรหัสผ่านใหม่เองอีกครั้งตอนเข้าระบบครั้งถัดไป?<br><span class="muted">ใช้หลังรีเซ็ตรหัสผ่านให้ผู้ใช้ใน Firebase</span>`, 'ตกลง')) return;
+  try { await fs.doc('pwset/' + em).delete(); toast('ตั้งค่าแล้ว ผู้ใช้จะถูกขอให้เปลี่ยนรหัสผ่านเมื่อเข้าครั้งถัดไป'); } catch (e) { writeErr(e); }
 }
 function startDemo() {
   $('demoBar').hidden = false; setNet('demo');
