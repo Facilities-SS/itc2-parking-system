@@ -15,7 +15,7 @@ const firebaseConfig = {
   messagingSenderId: '280376216669',
   appId: '1:280376216669:web:dfa2385ae970e217b1d1b4'
 };
-const TZ = 'Asia/Bangkok', COLL = 'parkings', LOCKS = 'locks', TRASH_MS = 30 * 864e5, DEMO_KEY = 'parking_demo_v4';
+const TZ = 'Asia/Bangkok', COLL = 'parkings', LOCKS = 'locks', TRASH_MS = 30 * 864e5, DEMO_KEY = new URLSearchParams(location.search).has('demo') ? 'parking_demo_v4' : 'parking_local_v1';
 const FREE_ZONES = ['หน้าตึก 2.2', 'โรงไฟฟ้า'];
 const PERM_ZONES = ['pilot plant', 'บ่อบำบัดน้ำเสีย'];
 const KINDS = ['Supplier', 'ผู้ติดต่อภายนอก', 'ผู้สมัครงาน', 'ลูกค้า'];
@@ -24,6 +24,8 @@ const TAG_TXT = { vip: 'ลูกค้า VIP', exec: 'ผู้บริหา
 const COMPANY_MAP = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent('บริษัท ไอ-เทล คอร์ปอเรชั่น จำกัด (มหาชน) สมุทรสาคร');
 const ST_TXT = { now: 'กำลังจอด', today: 'จะเข้าวันนี้', upcoming: 'จองล่วงหน้า', expired: 'สิ้นสุดแล้ว', cancelled: 'ยกเลิก' };
 const DEMO = new URLSearchParams(location.search).has('demo');
+/* โหมดเปิดใช้งานโดยไม่ต้องล็อกอิน (ชั่วคราว) — ต้องการกลับไปใช้ล็อกอินเดิม: เปลี่ยนเป็น false หรือเปิดลิงก์ด้วย ?login=1 */
+const OPEN = !new URLSearchParams(location.search).has('login');
 
 /* ================= ตัวช่วย ================= */
 const $ = id => document.getElementById(id);
@@ -2332,9 +2334,7 @@ async function signIn(f) {
     const M = { 'auth/invalid-credential': 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง', 'auth/invalid-login-credentials': 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง', 'auth/wrong-password': 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง', 'auth/user-not-found': 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง',
       'auth/invalid-email': 'ชื่อผู้ใช้ใช้ได้เฉพาะ a-z 0-9 . _ -', 'auth/user-disabled': 'บัญชีนี้ถูกปิดการใช้งาน ติดต่อผู้ดูแลระบบ', 'auth/too-many-requests': 'ลองผิดหลายครั้ง ระบบพักการเข้าสู่ระบบชั่วคราว รอสักครู่แล้วลองใหม่',
       'auth/network-request-failed': 'เชื่อมต่ออินเทอร์เน็ตไม่ได้', 'auth/operation-not-allowed': 'ระบบยังไม่เปิดการล็อกอินด้วยรหัสผ่าน (ผู้ดูแล: เปิด Email/Password ใน Firebase Authentication)' };
-    console.error('login failed', e.code, e.message);
-    // แสดงรหัสข้อผิดพลาดจริงและอีเมลที่ระบบใช้ล็อกอิน เพื่อไล่หาสาเหตุได้ทันที (ไม่แสดงรหัสผ่าน)
-    gate('signin', (M[e.code] || 'เข้าสู่ระบบไม่สำเร็จ') + ` [รหัส: ${e.code || e.message || '-'} | ระบบใช้บัญชี: ${toLogin(u)}]`);
+    gate('signin', M[e.code] || 'เข้าสู่ระบบไม่สำเร็จ (' + (e.code || e.message) + ')');
     const i = $('lgUser'); if (i) i.value = u;
   }
 }
@@ -2356,13 +2356,48 @@ function listen() {
     const wait = Math.min(60, 5 * 2 ** retry++); toast(`ขาดการเชื่อมต่อระบบกลาง จะลองใหม่ใน ${wait} วินาที`);
     setTimeout(listen, wait * 1000);   // เชื่อมต่อใหม่อัตโนมัติ
   }));
-  unsub.push(fs.doc('config/access').onSnapshot(s => {
+  if (!OPEN) unsub.push(fs.doc('config/access').onSnapshot(s => {
     access = readAccess(s.exists ? s.data() : null);
     if (!applyRole()) return gate('denied', user.email);
     renderAll();
   }, () => {}));
 }
+async function startOpen() {
+  const bar = $('demoBar');
+  user = { email: 'admin@' + USER_DOMAIN, name: 'ผู้ใช้งาน', photo: '' };
+  access = readAccess({ admins: [user.email], names: { [user.email]: 'ผู้ใช้งาน (ไม่ต้องล็อกอิน)' } }); applyRole();
+  gate('loading');
+  let ok = false, cacheDocs = null;
+  if (window.firebase) {
+    try {
+      firebase.initializeApp(firebaseConfig);
+      fs = firebase.firestore();
+      let pers = Promise.resolve();
+      try { pers = fs.enablePersistence({ synchronizeTabs: true }).catch(() => {}); } catch (e) {}
+      col = fs.collection(COLL); locks = fs.collection(LOCKS); auth = firebase.auth();
+      try { await Promise.race([auth.signInAnonymously(), new Promise((_, r) => setTimeout(r, 6000))]); } catch (e) {}   // ถ้าเปิด Anonymous ไว้จะช่วยให้ผ่านกฎได้ ไม่เปิดก็ข้าม
+      try {
+        const snap = await Promise.race([col.get(), new Promise((_, r) => setTimeout(() => r({ code: 'timeout' }), 9000))]);
+        ok = !snap.metadata.fromCache;
+      } catch (e) { console.warn('open mode: cloud read failed', e && e.code); }
+      if (!ok) { await pers; try { const c = await col.get({ source: 'cache' }); if (c.size) { cacheDocs = new Map(); c.forEach(d => cacheDocs.set(d.id, d.data())); } } catch (e) {} }
+    } catch (e) { console.warn('open mode: init failed', e); }
+  }
+  if (ok) {   // เชื่อมระบบกลางได้ (กฎอนุญาต) ใช้งานต่อโดยไม่ต้องล็อกอิน
+    bar.textContent = 'โหมดไม่ต้องล็อกอิน (ชั่วคราว) — เชื่อมต่อระบบกลางอยู่'; bar.hidden = false;
+    setNet('wait'); enterApp(); listen(); return;
+  }
+  // เชื่อมระบบกลางไม่ได้: ใช้งานแบบเก็บในเบราว์เซอร์นี้ (ข้อมูลเดิมกู้ได้จากไฟล์สำรอง/Excel หรือแคชเดิมในเครื่อง)
+  fs = null; col = null; locks = null; auth = null;
+  try { const raw = localStorage.getItem(DEMO_KEY); if (raw) docs = new Map(JSON.parse(raw)); } catch (e) {}
+  let note = 'โหมดไม่ต้องล็อกอิน: เชื่อมระบบกลางไม่ได้ ข้อมูลเก็บในเบราว์เซอร์นี้เท่านั้น — กู้ข้อมูลเดิมได้ที่ ตั้งค่า > กู้คืนจากไฟล์สำรอง';
+  if (!docs.size && cacheDocs) { docs = cacheDocs; demoSave(); note = 'กู้ข้อมูลเดิมจากแคชในเครื่องนี้แล้ว (' + docs.size + ' รายการ) — ควรดาวน์โหลดไฟล์สำรองเก็บไว้ที่ ตั้งค่า > สำรองข้อมูล'; }
+  if (!docs.size) { defaultZones().forEach(rec => docs.set(rec.id, toDoc('zone', rec))); demoSave(); }
+  bar.textContent = note; bar.hidden = false; setNet('demo');
+  rebuild(); enterApp();
+}
 function startCloud() {
+  if (OPEN) return startOpen();
   if (!window.firebase) return gate('error', '(โหลดระบบ Firebase ไม่ได้)');
   firebase.initializeApp(firebaseConfig);
   fs = firebase.firestore();
