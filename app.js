@@ -2332,7 +2332,9 @@ async function signIn(f) {
     const M = { 'auth/invalid-credential': 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง', 'auth/invalid-login-credentials': 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง', 'auth/wrong-password': 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง', 'auth/user-not-found': 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง',
       'auth/invalid-email': 'ชื่อผู้ใช้ใช้ได้เฉพาะ a-z 0-9 . _ -', 'auth/user-disabled': 'บัญชีนี้ถูกปิดการใช้งาน ติดต่อผู้ดูแลระบบ', 'auth/too-many-requests': 'ลองผิดหลายครั้ง ระบบพักการเข้าสู่ระบบชั่วคราว รอสักครู่แล้วลองใหม่',
       'auth/network-request-failed': 'เชื่อมต่ออินเทอร์เน็ตไม่ได้', 'auth/operation-not-allowed': 'ระบบยังไม่เปิดการล็อกอินด้วยรหัสผ่าน (ผู้ดูแล: เปิด Email/Password ใน Firebase Authentication)' };
-    gate('signin', M[e.code] || 'เข้าสู่ระบบไม่สำเร็จ (' + (e.code || e.message) + ')');
+    console.error('login failed', e.code, e.message);
+    // แสดงรหัสข้อผิดพลาดจริงและอีเมลที่ระบบใช้ล็อกอิน เพื่อไล่หาสาเหตุได้ทันที (ไม่แสดงรหัสผ่าน)
+    gate('signin', (M[e.code] || 'เข้าสู่ระบบไม่สำเร็จ') + ` [รหัส: ${e.code || e.message || '-'} | ระบบใช้บัญชี: ${toLogin(u)}]`);
     const i = $('lgUser'); if (i) i.value = u;
   }
 }
