@@ -998,3 +998,14 @@ body{background:
 .utools input,.utools select{min-height:38px}
 #permTbl input[type=checkbox]{width:18px;height:18px}
 #uTbl select{min-height:34px}
+
+/* ===== รอคิวที่จอดระยะยาว (เฉพาะผู้ดูแลระบบ) ===== */
+.qbanner{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 auto;max-width:1400px;padding:10px 18px;background:var(--mark-soft);color:var(--mark-ink);border:1px solid var(--mark);border-radius:var(--r-md);margin-top:12px;width:calc(100% - 32px)}
+.qbanner .qb-t{font-weight:600}
+.qbanner .qb-l{flex:1 1 320px;min-width:0;font-size:.92rem}
+.qfore{margin:0 0 16px}
+.qfore .card{padding:16px 18px}
+.tbl tr.q-soon>td{background:var(--mark-soft)}
+.q-rank{display:inline-flex;align-items:center;gap:4px}
+.q-rank select{min-height:34px;width:62px;padding:0 6px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--paper);font-weight:700}
+@media (max-width:760px){.qbanner{width:calc(100% - 16px)}}

@@ -8,7 +8,8 @@ service cloud.firestore {
     function me() { return request.auth.token.email.lower(); }
     function accessDoc() { return get(/databases/$(database)/documents/config/access).data; }
     function hasAccess() { return exists(/databases/$(database)/documents/config/access); }
-    function inList(k) { return hasAccess() && (k in accessDoc()) && (me() in accessDoc()[k]); }
+    function inList(k) { return hasAccess() && (k in accessDoc()) && (me() in accessDoc()[k]) && !isDisabled(); }
+    function isDisabled() { return hasAccess() && ('disabled' in accessDoc()) && (me() in accessDoc().disabled); }
 
     function isOwner()  { return signedIn() && me() == 'paphatsara.srirawan@thaiunion.com'; }
     function isAdmin()  { return isOwner() || (signedIn() && inList('admins')); }
@@ -27,8 +28,9 @@ service cloud.firestore {
 
     match /parkings/{id} {
       allow read: if isStaff();
-      allow create, update: if isMember() || guardMay();
-      allow delete: if isMember() || (isGuard() && resource.data.docKind in ['temp', 'trash'] && resource.data.createdAcct == me());
+      // คิวรอที่จอด (docKind 'queue') เขียนได้เฉพาะผู้ดูแลระบบ
+      allow create, update: if (isMember() && (request.resource.data.docKind != 'queue' || isAdmin())) || guardMay();
+      allow delete: if (isMember() && (resource.data.docKind != 'queue' || isAdmin())) || (isGuard() && resource.data.docKind in ['temp', 'trash'] && resource.data.createdAcct == me());
     }
 
     // ดัชนีกันจองชน (ใช้ในธุรกรรมจอง)
@@ -36,10 +38,10 @@ service cloud.firestore {
       allow read, write: if isStaff();
     }
 
-    // รายชื่อสิทธิ์: ทุกคนที่มีสิทธิ์อ่านได้ แก้ได้เฉพาะผู้ดูแล
+    // รายชื่อผู้ใช้ (config/access) และตารางสิทธิ์ (config/perms): ผู้ที่มีสิทธิ์อ่านได้ แก้ได้เฉพาะผู้ดูแลหลักเท่านั้น
     match /config/{doc} {
       allow read: if isStaff();
-      allow write: if isAdmin();
+      allow write: if isOwner();
     }
 
     // สถานะ "ตั้งรหัสผ่านเองแล้ว": ผู้ใช้สร้างของตัวเองได้ครั้งเดียว ผู้ดูแลลบเพื่อบังคับให้ตั้งรหัสใหม่

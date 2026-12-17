@@ -49,6 +49,7 @@
       <span id="clock" class="clock"></span>
     </div>
   </header>
+  <div id="qBanner" class="qbanner" role="status" hidden></div>
   <div id="demoBar" class="demobar" hidden>โหมดสาธิต: ข้อมูลเก็บในเบราว์เซอร์นี้เท่านั้น ไม่ได้บันทึกขึ้นระบบกลาง</div>
 
   <main class="main">
@@ -163,6 +164,7 @@
       <div class="page-head">
         <div class="seg" role="tablist">
           <button data-dtab="perm" aria-selected="true">ที่จอดระยะยาว</button>
+          <button data-dtab="queue" aria-selected="false" hidden>รอคิวที่จอด</button>
           <button data-dtab="temp" aria-selected="false">ประวัติจองชั่วคราว</button>
           <button data-dtab="chk" aria-selected="false">ประวัติตรวจเช็ค</button>
           <button data-dtab="reg" aria-selected="false">ทะเบียนรถ PILOT</button>
@@ -180,6 +182,7 @@
         <span class="muted" id="dCount"></span>
       </div>
       <div class="rcards" id="dCards" hidden></div>
+      <div class="qfore" id="qFore" hidden></div>
       <div class="table-wrap"><table class="tbl" id="dTable"></table></div>
       <input id="importFile" type="file" accept=".xlsx,.xls,.csv" hidden>
     </section>

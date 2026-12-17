@@ -86,7 +86,7 @@ function slotsText(slots) {
 
 /* ================= สถานะ ================= */
 let docs = new Map();                 // id -> เอกสารดิบ (แหล่งข้อมูลจริง)
-let db = { zones: [], permanent: [], temp: [], trash: [], checks: [], reg: [] };
+let db = { zones: [], permanent: [], temp: [], trash: [], checks: [], reg: [], queue: [] };
 let user = null, isAdmin = false, isGuard = false, access = { members: [], admins: [OWNER], guards: [], disabled: [], names: {} };
 let perms = { member: {}, guard: {} };   // ตารางสิทธิ์ตามบทบาท (config/perms) ค่าที่ไม่ได้ตั้ง ใช้ค่าเริ่มต้นใน FEATURES
 /* บัญชีผู้ใช้: ล็อกอินด้วยชื่อผู้ใช้ + รหัสผ่าน (Firebase Email/Password) ผู้ดูแลสร้างบัญชีให้ใน Firebase Console
@@ -223,13 +223,14 @@ function dayStatus(t, d) {
 
 /* ================= สร้าง db จากเอกสาร ================= */
 function rebuild() {
-  const d = { zones: [], permanent: [], temp: [], trash: [], checks: [], reg: [] };
+  const d = { zones: [], permanent: [], temp: [], trash: [], checks: [], reg: [], queue: [] };
   docs.forEach((o, id) => {
     const { docKind, ...rec } = JSON.parse(JSON.stringify(o)); if (!rec.id) rec.id = id;
     if (docKind === 'zone') d.zones.push(rec); else if (docKind === 'perm') d.permanent.push(rec);
     else if (docKind === 'temp') d.temp.push(rec); else if (docKind === 'trash') d.trash.push(rec);
     else if (docKind === 'check') d.checks.push(rec);
     else if (docKind === 'reg') d.reg.push(rec);
+    else if (docKind === 'queue') d.queue.push(rec);
   });
   d.zones.sort((a, b) => (a.ord ?? 1e9) - (b.ord ?? 1e9) || String(a.name).localeCompare(b.name));
   d.zones.forEach(z => {
@@ -247,7 +248,7 @@ function rebuild() {
   db = d;
   if (!db.zones.some(z => z.id === S.zone)) S.zone = db.zones[0] ? db.zones[0].id : null;
   if (!db.zones.some(z => z.id === S.cZone && !z.free)) { const c = db.zones.find(z => !z.free); S.cZone = c ? c.id : null; }
-  purgeOldTrash(); autoPlan();
+  purgeOldTrash(); autoPlan(); queuePlan();
   scheduleRender();
 }
 let planned = new Set();
@@ -487,7 +488,7 @@ let rq = 0;
 function scheduleRender() { if (rq) return; rq = requestAnimationFrame(() => { rq = 0; renderAll(); }); }
 function renderAll() {
   if (!user) return;
-  renderNav();
+  renderNav(); renderQBanner();
   if (S.tab === 'map') renderMap();
   if (S.tab === 'today') renderToday();
   if (S.tab === 'chk') renderCheck();
@@ -1712,8 +1713,11 @@ function exportRateXlsx() {
 
 /* ---------- ข้อมูล ---------- */
 function renderData() {
+  const qb = document.querySelector('[data-dtab="queue"]'); if (qb) qb.hidden = !isAdmin; if (S.dtab === 'queue' && !isAdmin) S.dtab = 'perm';
+  $('qFore').hidden = true;
   document.querySelectorAll('[data-dtab]').forEach(b => b.setAttribute('aria-selected', b.dataset.dtab === S.dtab));
   if (S.dtab === 'reg') return renderReg();
+  if (S.dtab === 'queue') return renderQueue();
   $('dCards').hidden = true; $('dZone').hidden = false;
   const perm = S.dtab === 'perm', chk = S.dtab === 'chk';
   const zlist = perm ? db.zones.filter(isPermZone) : chk ? db.zones.filter(z => !z.free) : db.zones, zv = $('dZone').value;
@@ -1747,6 +1751,168 @@ function renderData() {
         <td class="keep nw"><button class="link" data-act="goto-temp" data-id="${esc(t.id)}">ดูในผัง</button><button class="link" data-act="edit-temp" data-id="${esc(t.id)}">แก้ไข</button>${isLive(t) ? `<button class="link" data-act="cancel-temp" data-id="${esc(t.id)}">ยกเลิก</button>` : ''}<button class="link" data-act="hist" data-kind="temp" data-id="${esc(t.id)}">ประวัติ</button><button class="link danger" data-act="del-temp" data-id="${esc(t.id)}">ลบ</button></td></tr>`; }).join('')
         || '<tr><td colspan="9" class="muted" style="text-align:center;padding:28px">ไม่มีรายการตามตัวกรองนี้</td></tr>') + (rows.length > 500 ? `<tr><td colspan="9" class="muted">แสดง 500 จาก ${rows.length} รายการ ใช้ตัวกรองหรือส่งออก CSV เพื่อดูทั้งหมด</td></tr>` : '') + '</tbody>';
   }
+}
+/* ================= รอคิวที่จอดระยะยาว (เฉพาะผู้ดูแลระบบ) =================
+   คิวรวมของ PILOT PLANT และบ่อบำบัดน้ำเสีย เก็บเป็นเอกสาร docKind 'queue' ใน parkings
+   ลำดับ = ord (ผู้ดูแลตั้งเอง)  ช่องว่างที่คาดการณ์คิดจากช่องที่ไม่มีผู้ใช้ / วันสุดท้ายที่ใช้ช่อง / วันที่กำหนดย้ายช่อง
+   ยืนยันให้จอด = ตั้งเป็นการย้ายตามกำหนดวัน (ผู้ที่มีช่องอยู่แล้ว: ตั้ง move ในช่องประจำเดิม  รายใหม่: จองช่องไว้ แล้วระบบลงทะเบียนช่องประจำให้เองเมื่อถึงวัน) */
+const Q_KIND = { new: 'รายใหม่', move: 'ย้ายสถานที่', slot: 'ย้ายช่องในที่เดิม' };
+const qNotify = () => { try { const v = +localStorage.getItem('q_notify'); return [7, 14, 30].includes(v) ? v : 14; } catch (e) { return 14; } };
+const permZones = () => db.zones.filter(isPermZone);
+const qList = () => db.queue.slice().sort((a, b) => (a.ord ?? 1e9) - (b.ord ?? 1e9) || (a.createdAt || 0) - (b.createdAt || 0));
+const qWait = () => qList().filter(e => !e.assign);
+const qWant = e => e.zone === 'any' ? 'ได้ทั้งสองสถานที่' : zoneName(e.zone);
+function vacancies() {
+  const td = today(), out = [], key = (z, s) => z + '|' + normSlot(s), reserved = new Set();
+  db.permanent.filter(p => p.active && hasMove(p)).forEach(p => reserved.add(key(moveZone(p), p.move.slot)));
+  db.queue.filter(e => e.assign).forEach(e => reserved.add(key(e.assign.zone, e.assign.slot)));
+  permZones().forEach(z => z.slots.forEach(s => {
+    if (isVip(z, s) || reserved.has(key(z.id, s))) return;
+    const h = db.permanent.find(p => p.active && p.zone === z.id && normSlot(p.slot) === normSlot(s));
+    if (!h) out.push({ zone: z.id, slot: s, date: td, why: 'ยังไม่มีผู้ใช้ช่อง' });
+    else if (hasMove(h)) out.push({ zone: z.id, slot: s, date: h.move.date, why: `${h.name} ย้ายไป${moveZone(h) !== z.id ? zoneName(moveZone(h)) + ' ' : ''}ช่อง ${h.move.slot}` });
+    else if (h.endDate) out.push({ zone: z.id, slot: s, date: addDays(h.endDate, 1), why: `${h.name} ใช้ช่องถึง ${fmtDate(h.endDate)}` });
+  }));
+  out.forEach(v => { if (v.date < td) v.date = td; v.days = Math.round((toD(v.date) - toD(td)) / 864e5); });
+  return out.sort((a, b) => a.days - b.days || zoneName(a.zone).localeCompare(zoneName(b.zone)) || String(a.slot).localeCompare(String(b.slot), undefined, { numeric: true }));
+}
+const qCands = v => qWait().filter(e => (e.zone === 'any' || e.zone === v.zone) && !(e.kind === 'slot' && e.curZone !== v.zone) && !(e.kind === 'move' && e.curZone === v.zone));
+const qRank = e => qWait().findIndex(x => x.id === e.id) + 1;
+function renderQBanner() {
+  const el = $('qBanner'); if (!el) return;
+  if (!isAdmin || (S.tab === 'data' && S.dtab === 'queue')) { el.hidden = true; return; }
+  const nd = qNotify(), notes = vacancies().filter(v => v.days <= nd).map(v => ({ v, c: qCands(v)[0] })).filter(x => x.c);
+  if (!notes.length) { el.hidden = true; return; }
+  el.innerHTML = `<div class="qb-t"><b>รอคิวที่จอดระยะยาว</b> · ช่องใกล้ว่าง ${notes.length} ช่อง</div><div class="qb-l">${notes.slice(0, 3).map(({ v, c }) => `<div>${v.days === 0 ? 'ว่างแล้ววันนี้' : 'อีก ' + v.days + ' วัน (' + fmtDate(v.date) + ')'} · ${esc(zoneName(v.zone))} ช่อง ${esc(v.slot)} → คิวที่ ${qRank(c)} ${esc(c.name)}</div>`).join('')}${notes.length > 3 ? `<div class="muted">และอีก ${notes.length - 3} ช่อง</div>` : ''}</div><button class="btn pri sm" type="button" data-act="q-open">ดูคิวและยืนยัน</button>`;
+  el.hidden = false;
+}
+function renderQueue() {
+  const nd = qNotify(), perm = permZones(), all = qList(), wait = all.filter(e => !e.assign), res = all.filter(e => e.assign), vac = vacancies();
+  $('dZone').hidden = false;
+  const zv = $('dZone').value;
+  $('dZone').innerHTML = '<option value="">ทุกสถานที่</option>' + perm.map(z => `<option value="${esc(z.id)}">${esc(z.name)}</option>`).join(''); $('dZone').value = perm.some(z => z.id === zv) ? zv : '';
+  const sv = $('dStatus').value, so = [['', 'ทุกสถานะ'], ['wait', 'รอคิว'], ['res', 'จองช่องแล้ว'], ['exec', 'ผู้บริหาร']];
+  $('dStatus').innerHTML = so.map(([v, l]) => `<option value="${v}">${l}</option>`).join(''); $('dStatus').value = so.some(o => o[0] === sv) ? sv : '';
+  $('dNew').textContent = '+ เพิ่มเข้าคิว'; $('dImport').hidden = true;
+  const q = $('dQ').value.trim().toLowerCase(), fz = $('dZone').value, f = $('dStatus').value;
+  const soon = vac.filter(v => v.days <= nd), now0 = vac.filter(v => v.days === 0);
+  const card = (num, unit, title, sub, ico, cls) => `<div class="rcard ${cls}" style="cursor:default"><span class="rc-t">${title}</span><span class="rc-i">${ico}</span><b class="rc-n">${num}<small> ${unit}</small></b><span class="rc-s">${sub}</span></div>`;
+  $('dCards').hidden = false;
+  $('dCards').innerHTML = card(wait.length, 'คน', 'รอคิวทั้งหมด', 'คิวรวม PILOT PLANT และบ่อบำบัด', '≡', 'c-all')
+    + card(wait.filter(e => e.level === 'exec').length, 'คน', 'ผู้บริหารในคิว', 'ลำดับตั้งเองโดยผู้ดูแล', '★', 'c-soon')
+    + card(soon.length, 'ช่อง', `ว่างภายใน ${nd} วัน`, `ว่างแล้ววันนี้ ${now0.length} ช่อง`, '⏱', 'c-ok')
+    + card(res.length, 'คน', 'จองช่องแล้ว', 'รอถึงวันเริ่มใช้ช่อง', '✓', 'c-all');
+  const fa = vac.filter(v => v.days <= 120), fv = S.qAll ? fa.slice(0, 80) : fa.slice(0, 8);
+  $('qFore').hidden = false;
+  $('qFore').innerHTML = `<div class="card"><div class="per-th"><h3>ช่องว่างที่คาดการณ์</h3><div class="row-gap"><span class="muted">แจ้งเตือนล่วงหน้า</span><div class="seg">${[7, 14, 30].map(n => `<button type="button" data-act="q-notify" data-id="${n}" aria-selected="${n === nd}">${n} วัน</button>`).join('')}</div></div></div>
+    <p class="muted" style="margin:0 0 10px;font-size:.88rem">คิดจากช่องที่ยังไม่มีผู้ใช้ วันสุดท้ายที่ใช้ช่อง และวันที่กำหนดย้ายช่อง ระบบแนะนำคนแรกในคิวที่ตรงกับสถานที่นั้น (แถวสีเหลืองคือช่องที่อยู่ในช่วงแจ้งเตือน)</p>
+    <div class="table-wrap"><table class="tbl"><thead><tr><th>ช่อง</th><th>ว่างเมื่อ</th><th>สาเหตุ</th><th>คิวที่แนะนำ</th><th></th></tr></thead><tbody>` +
+    (fv.map(v => { const c = qCands(v), c0 = c[0]; return `<tr class="${v.days <= nd ? 'q-soon' : ''}"><td class="nw"><b>${esc(zoneName(v.zone))}</b> ช่อง <b>${esc(v.slot)}</b></td>
+      <td class="nw">${v.days === 0 ? '<span class="status st-free">ว่างแล้ว</span>' : `<span class="status ${v.days <= nd ? 'st-today' : 'st-expired'}">อีก ${v.days} วัน</span><div class="sub">${fmtDate(v.date)}</div>`}</td><td class="sub">${esc(v.why)}</td>
+      <td>${c0 ? `คิวที่ ${qRank(c0)} <b>${esc(c0.name)}</b>${c0.level === 'exec' ? ' <span class="status st-vip">ผู้บริหาร</span>' : ''}<div class="sub">${Q_KIND[c0.kind]}${c.length > 1 ? ` · ตรงกัน ${c.length} คน` : ''}</div>` : '<span class="muted">ไม่มีคนรอคิวที่ตรงกับสถานที่นี้</span>'}</td>
+      <td class="keep nw">${c0 ? `<button class="btn pri sm" type="button" data-act="q-confirm" data-id="${esc(v.zone)}|${esc(v.slot)}">ยืนยันให้จอด</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted" style="text-align:center;padding:22px">ยังไม่มีช่องที่คาดว่าจะว่างใน 120 วัน</td></tr>') + '</tbody></table></div>' + (fa.length > 8 ? `<div style="margin-top:10px"><button class="btn ghost sm" type="button" data-act="q-more">${S.qAll ? 'แสดงเฉพาะ 8 ช่องแรก' : 'แสดงทั้งหมด (' + fa.length + ' ช่อง)'}</button></div>` : '') + '</div>';
+  const rows = [...wait, ...res].filter(e => (!fz || e.zone === 'any' || e.zone === fz) && (!f || (f === 'wait' ? !e.assign : f === 'res' ? !!e.assign : e.level === 'exec')) && (!q || [e.name, e.empId, e.plate, e.dept, e.division, e.note].join(' ').toLowerCase().includes(q)));
+  $('dCount').textContent = `${rows.length} รายการ`;
+  $('dTable').innerHTML = `<thead><tr><th>อันดับ</th><th>ชื่อ-นามสกุล</th><th>รหัส</th><th>ทะเบียน</th><th>แผนก / ฝ่าย</th><th>ต้องการ</th><th>สถานะ</th><th></th></tr></thead><tbody>` +
+    (rows.map(e => { const r = qRank(e);
+      const rk = e.assign ? '<span class="muted">—</span>' : `<span class="q-rank"><select data-qrank="${esc(e.id)}" aria-label="เลือกอันดับ">${wait.map((_, i) => `<option value="${i + 1}"${i + 1 === r ? ' selected' : ''}>${i + 1}</option>`).join('')}</select><button class="btn icon sm" type="button" data-act="q-up" data-id="${esc(e.id)}" aria-label="เลื่อนขึ้น">↑</button><button class="btn icon sm" type="button" data-act="q-down" data-id="${esc(e.id)}" aria-label="เลื่อนลง">↓</button></span>`;
+      return `<tr><td class="nw">${rk}</td><td><b>${esc(e.name)}</b>${e.level === 'exec' ? ' <span class="status st-vip">ผู้บริหาร</span>' : ''}<div class="sub">${Q_KIND[e.kind]}${e.note ? ' · ' + esc(e.note) : ''}</div></td><td class="nw">${esc(e.empId)}</td><td class="nw">${esc(e.plate)}</td><td>${esc(e.dept)}<div class="sub">${esc(e.division)}</div></td>
+      <td>${esc(qWant(e))}${e.kind !== 'new' ? `<div class="sub">ปัจจุบัน ${esc(zoneName(e.curZone))} ช่อง ${esc(e.curSlot)}</div>` : ''}</td>
+      <td class="keep nw">${e.assign ? `<span class="status st-upcoming">จองช่องแล้ว</span><div class="sub">${esc(zoneName(e.assign.zone))} ช่อง ${esc(e.assign.slot)}<br>ตั้งแต่ ${fmtDate(e.assign.date)}</div>` : `<span class="status st-today">รอคิว</span><div class="sub">เข้าคิว ${fmtTs(e.createdAt)}</div>`}</td>
+      <td class="keep nw"><button class="link" type="button" data-act="q-edit" data-id="${esc(e.id)}">แก้ไข</button>${e.assign ? `<button class="link danger" type="button" data-act="q-unreserve" data-id="${esc(e.id)}">ยกเลิกการจอง</button>` : ''}</td></tr>`; }).join('')
+      || '<tr><td colspan="8" class="muted" style="text-align:center;padding:28px">ยังไม่มีคนรอคิว กด "+ เพิ่มเข้าคิว"</td></tr>') + '</tbody>';
+}
+async function qSaveOrder(order, force) {   // order = รายชื่อที่รอคิวตามลำดับใหม่ เขียนเฉพาะรายการที่ลำดับเปลี่ยน
+  const ops = []; order.forEach((x, i) => { if (x.ord !== i + 1 || (force && force.id === x.id)) ops.push({ kind: 'queue', rec: { ...x, ord: i + 1 } }); });
+  if (ops.length) await writeOps(ops).catch(() => {});
+}
+async function qMoveTo(id, idx) {
+  const w = qWait(), i = w.findIndex(x => x.id === id); if (i < 0) return;
+  const [it] = w.splice(i, 1); w.splice(Math.max(0, Math.min(w.length, idx)), 0, it); await qSaveOrder(w);
+}
+async function editQueue(id) {
+  const e = id ? db.queue.find(x => x.id === id) : null; if (id && !e) return;
+  const holders = db.permanent.filter(p => p.active && isPermZone(getZone(p.zone))).sort((a, b) => String(a.name).localeCompare(String(b.name), 'th'));
+  let cur = e ? { ...e } : { name: '', empId: '', dept: '', division: '', plate: '', zone: 'any', level: 'normal', permId: '', note: '', pos: '' };
+  const mk = c => `<div class="grid2">
+    <label class="f span2"><span>ผู้ขอมีช่องประจำอยู่แล้ว (ขอย้าย) <small class="muted">เลือกถ้าเป็นรายเดิม ไม่เลือก = รายใหม่</small></span><select id="qHolder"><option value="">— รายใหม่ ยังไม่มีช่อง —</option>${holders.map(p => `<option value="${esc(p.id)}"${c.permId === p.id ? ' selected' : ''}>${esc(p.name)} · ${esc(zoneName(p.zone))} ช่อง ${esc(p.slot)}</option>`).join('')}</select></label>
+    <label class="f span2"><span>ชื่อ-นามสกุล</span><input id="qName" maxlength="80" value="${esc(c.name || '')}"></label>
+    <label class="f"><span>รหัสพนักงาน</span><input id="qEmp" maxlength="30" value="${esc(c.empId || '')}"></label>
+    <label class="f"><span>ทะเบียนรถ</span><input id="qPlate" maxlength="40" value="${esc(c.plate || '')}" placeholder="เช่น 3กญ3532"></label>
+    <label class="f"><span>แผนก</span><input id="qDept" maxlength="60" value="${esc(c.dept || '')}"></label>
+    <label class="f"><span>ฝ่าย</span><input id="qDiv" maxlength="60" value="${esc(c.division || '')}"></label>
+    <label class="f"><span>สถานที่ที่ต้องการ</span><select id="qZone"><option value="any"${c.zone === 'any' ? ' selected' : ''}>ได้ทั้งสองสถานที่ (รายใหม่)</option>${permZones().map(z => `<option value="${esc(z.id)}"${c.zone === z.id ? ' selected' : ''}>${esc(z.name)}</option>`).join('')}</select></label>
+    <label class="f"><span>ระดับ</span><select id="qLevel"><option value="normal"${c.level !== 'exec' ? ' selected' : ''}>ปกติ</option><option value="exec"${c.level === 'exec' ? ' selected' : ''}>ผู้บริหาร</option></select></label>
+    ${e ? '' : `<label class="f"><span>อันดับในคิว <small class="muted">(ว่าง = ท้ายคิว)</small></span><input id="qPos" inputmode="numeric" maxlength="3" value="${esc(c.pos || '')}" placeholder="เช่น 1"></label>`}
+    <label class="f ${e ? 'span2' : ''}"><span>หมายเหตุ <small class="muted">(ไม่ใส่ก็ได้)</small></span><input id="qNote" maxlength="120" value="${esc(c.note || '')}"></label>
+    <p class="muted span2" style="margin:0;font-size:.85rem">รายใหม่เลือก "ได้ทั้งสองสถานที่" หรือระบุที่เดียวก็ได้ ส่วนผู้ที่ขอย้ายต้องระบุสถานที่ปลายทาง (สถานที่เดิม = ย้ายช่องในที่เดิม)</p></div>`;
+  for (;;) {
+    const btns = [{ label: 'ยกเลิก', value: false }, { label: 'บันทึก', value: true, cls: 'pri' }]; if (e) btns.unshift({ label: 'นำออกจากคิว', value: 'del', cls: 'warn' });
+    const r = await openDialog({ title: e ? 'แก้ไขข้อมูลคิว' : 'เพิ่มเข้าคิว', body: mk(cur), buttons: btns });
+    if (!r) return;
+    if (r === 'del') { if (!await askConfirm(`นำ <b>${esc(e.name)}</b> ออกจากคิว?`, 'นำออก', true)) { continue; } await writeOps([{ del: e.id }]).catch(() => {}); return toast('นำออกจากคิวแล้ว'); }
+    const v = { permId: $('qHolder').value, name: $('qName').value.trim(), empId: $('qEmp').value.trim(), plate: fmtPlates($('qPlate').value), dept: $('qDept').value.trim(), division: $('qDiv').value.trim(), zone: $('qZone').value, level: $('qLevel').value, note: $('qNote').value.trim(), pos: $('qPos') ? $('qPos').value.trim() : '' };
+    const h = v.permId ? db.permanent.find(p => p.id === v.permId) : null;
+    const err = !v.name ? 'ใส่ชื่อ-นามสกุล' : !v.empId ? 'ใส่รหัสพนักงาน (ใช้ลงทะเบียนช่องประจำเมื่อถึงวัน)' : !v.plate ? 'ใส่ทะเบียนรถ' : (h && v.zone === 'any') ? 'ผู้ที่มีช่องอยู่แล้วต้องเลือกสถานที่ปลายทาง'
+      : db.queue.some(x => x.id !== (e && e.id) && ((v.permId && x.permId === v.permId) || normPlate(x.plate) === normPlate(v.plate) || String(x.empId).toLowerCase() === v.empId.toLowerCase())) ? 'คนนี้อยู่ในคิวแล้ว (รหัสหรือทะเบียนซ้ำ)'
+      : (!h && db.permanent.some(p => p.active && String(p.empId).toLowerCase() === v.empId.toLowerCase())) ? 'คนนี้มีช่องประจำอยู่แล้ว ให้เลือกจากรายการ "ผู้ขอมีช่องประจำอยู่แล้ว"' : '';
+    if (err) { cur = v; await info('บันทึกไม่ได้', err); continue; }
+    const rec = { ...(e || { id: uid() }), name: v.name, empId: v.empId, plate: v.plate, dept: v.dept, division: v.division, zone: h ? v.zone : v.zone, level: v.level, note: v.note, kind: h ? (v.zone === h.zone ? 'slot' : 'move') : 'new' };
+    if (!v.note) delete rec.note;
+    if (h) { rec.permId = h.id; rec.curZone = h.zone; rec.curSlot = h.slot; } else { delete rec.permId; delete rec.curZone; delete rec.curSlot; }
+    if (e) { touch(rec, 'แก้ไขข้อมูลคิว'); await put('queue', rec).catch(() => {}); return toast('บันทึกแล้ว'); }
+    stamp(rec, 'เข้าคิวรอที่จอดระยะยาว');
+    const w = qWait(), p = parseInt(v.pos, 10); if (!p || p > w.length) w.push(rec); else w.splice(Math.max(0, p - 1), 0, rec);
+    await qSaveOrder(w, rec); return toast('เพิ่มเข้าคิวแล้ว');
+  }
+}
+async function confirmQueue(key) {
+  const [zid, ...rest] = String(key).split('|'), slot = rest.join('|'), v = vacancies().find(x => x.zone === zid && normSlot(x.slot) === normSlot(slot));
+  if (!v) return toast('ช่องนี้ไม่อยู่ในรายการช่องว่างแล้ว');
+  const c = qCands(v); if (!c.length) return toast('ไม่มีคนรอคิวที่ตรงกับสถานที่นี้');
+  let when = v.date;
+  for (;;) {
+    const r = await openDialog({ title: 'ยืนยันให้จอด', body: `<div class="grid2"><p class="span2" style="margin:0"><b>${esc(zoneName(v.zone))} ช่อง ${esc(v.slot)}</b><br><span class="muted">${v.days === 0 ? 'ว่างแล้วตอนนี้' : 'ว่างตั้งแต่ ' + fmtDate(v.date)} · ${esc(v.why)}</span></p>
+      <label class="f span2"><span>ผู้ที่จะได้ช่อง</span><select id="qPick">${c.map(e => `<option value="${esc(e.id)}">คิวที่ ${qRank(e)} · ${esc(e.name)}${e.level === 'exec' ? ' (ผู้บริหาร)' : ''} · ${Q_KIND[e.kind]}</option>`).join('')}</select></label>
+      <label class="f span2"><span>วันที่เริ่มใช้ช่องนี้</span><input id="qWhen" type="date" min="${esc(v.date)}" value="${esc(when)}"></label>
+      <p class="muted span2" style="margin:0;font-size:.88rem">ระบบจะตั้งเป็นการย้ายตามกำหนดวันที่เลือก ถ้าเป็นผู้ที่มีช่องอยู่แล้ว ช่องเดิมจะว่างต่อและเข้ารายการช่องว่างที่คาดการณ์ รายใหม่จะถูกจองช่องไว้ แล้วลงทะเบียนช่องประจำให้อัตโนมัติเมื่อถึงวัน</p></div>`,
+      buttons: [{ label: 'ยกเลิก', value: false }, { label: 'ยืนยัน', value: true, cls: 'pri' }] });
+    if (!r) return;
+    when = $('qWhen').value || v.date; const e = db.queue.find(x => x.id === $('qPick').value);
+    try {
+      if (!e) throw new UserErr('ไม่พบรายการคิวนี้แล้ว');
+      if (when < v.date) throw new UserErr('วันเริ่มใช้ต้องไม่ก่อนวันที่ช่องว่าง');
+      await qAssign(e, v.zone, v.slot, when);
+      return toast(`${e.name} → ${zoneName(v.zone)} ช่อง ${v.slot} ${when <= today() ? 'ย้ายแล้ว' : 'ตั้งกำหนดย้ายวันที่ ' + fmtDate(when)}`);
+    } catch (x) { await info('ทำรายการไม่ได้', x instanceof UserErr ? x.message : 'บันทึกไม่สำเร็จ ลองอีกครั้ง'); }
+  }
+}
+async function qAssign(e, zid, slot, date) {
+  const td = today(), where = `${zoneName(zid)} ช่อง ${slot}`;
+  if (e.kind !== 'new') {
+    const old = db.permanent.find(p => p.id === e.permId && p.active);
+    if (!old) throw new UserErr('ไม่พบช่องประจำเดิมของคนนี้ (อาจคืนช่องไปแล้ว) แก้ไขรายการหรือนำออกจากคิว');
+    const rec = { ...old };
+    if (date <= td) { rec.zone = zid; rec.slot = slot; delete rec.move; touch(rec, `ย้ายช่องจากคิวรอ ${zoneName(old.zone)} ${old.slot} → ${where}`, { mv: { fz: zoneName(old.zone), fs: old.slot, tz: zoneName(zid), ts: slot } }); }
+    else { rec.move = { ...(zid !== rec.zone ? { zone: zid } : {}), slot, date }; touch(rec, `กำหนดย้ายช่องจากคิวรอ → ${where} ตั้งแต่ ${fmtDate(date)}`); }
+    await savePerm(rec, old); await writeOps([{ del: e.id }]); return;
+  }
+  if (date <= td) { const rec = { id: 'pq' + e.id, name: e.name, empId: e.empId, plate: e.plate, dept: e.dept, division: e.division, zone: zid, slot, active: true }; stamp(rec, `ลงทะเบียนช่องประจำจากคิวรอ (${where})`); await savePerm(rec); await writeOps([{ del: e.id }]); return; }
+  const rec = { ...e, assign: { zone: zid, slot, date } }; touch(rec, `จองช่อง ${where} ตั้งแต่ ${fmtDate(date)}`); await put('queue', rec);
+}
+function queuePlan() {   // ถึงวันที่จองไว้: ลงทะเบียนช่องประจำให้ผู้ที่รอคิว (รายใหม่) เอง
+  if (!isAdmin || !user) return;
+  const td = today();
+  db.queue.filter(e => e.assign && e.assign.date <= td && !planned.has('q' + e.id + td)).forEach(e => {
+    planned.add('q' + e.id + td);
+    setTimeout(async () => {
+      try {
+        const rec = { id: 'pq' + e.id, name: e.name, empId: e.empId, plate: e.plate, dept: e.dept, division: e.division, zone: e.assign.zone, slot: e.assign.slot, active: true };
+        stamp(rec, `ลงทะเบียนช่องประจำจากคิวรอ (ถึงวันที่ ${fmtDate(e.assign.date)})`);
+        await savePerm(rec); await writeOps([{ del: e.id }]); toast(`ลงทะเบียนช่อง ${rec.slot} ให้ ${e.name} แล้ว (จากคิวรอ)`);
+      } catch (x) { toast(`จัดช่องให้ ${e.name} ตามกำหนดไม่สำเร็จ: ${x && x.message ? x.message : 'ลองใหม่'}`); }
+    }, 0);
+  });
 }
 function dataRowsChk(q, fz, f) {
   return db.checks.filter(c => (!fz || c.zone === fz) && (!f || f === 'issue')).map(c => {
@@ -1867,6 +2033,7 @@ function exportData() {
     dataRowsChk(q, fz, f).forEach(({ c }) => sortSlots(Object.values(c.items || {}).filter(i => i && i.r).map(i => i.slot)).forEach(sl => { const it = c.items[ckKey(sl)]; rows.push([dmy(c.date), SHIFTS[ckShiftOf(c)].name, zoneName(c.zone), sl, it.exp ? it.exp.name : '', it.exp ? it.exp.plate : '', ckLabel(it.r, !!it.exp), it.seen || '', it.note || '', it.by || '', it.acct || '', fmtTs(it.at)]); }));
     return download(`ประวัติตรวจเช็ค-${today()}.csv`, toCSV(rows), 'text/csv;charset=utf-8');
   }
+  if (S.dtab === 'queue') return download(`รอคิวที่จอด-${today()}.csv`, toCSV([['อันดับ', 'ชื่อ-นามสกุล', 'รหัสพนักงาน', 'ทะเบียนรถ', 'แผนก', 'ฝ่าย', 'ระดับ', 'ประเภท', 'สถานที่ที่ต้องการ', 'ช่องปัจจุบัน', 'สถานะ']].concat(qList().map(e => [e.assign ? '' : qRank(e), e.name, e.empId, e.plate, e.dept, e.division, e.level === 'exec' ? 'ผู้บริหาร' : 'ปกติ', Q_KIND[e.kind], qWant(e), e.kind === 'new' ? '' : `${zoneName(e.curZone)} ช่อง ${e.curSlot}`, e.assign ? `จอง ${zoneName(e.assign.zone)} ช่อง ${e.assign.slot} ตั้งแต่ ${dmy(e.assign.date)}` : 'รอคิว']))), 'text/csv;charset=utf-8');
   if (S.dtab === 'reg') return download(`ทะเบียนรถ-${today()}.csv`, toCSV([['ลำดับ', 'ชื่อ', 'ทะเบียน', 'IN', 'OUT', 'สถานะ', 'หมายเหตุ']].concat(regRows(q, f).map((r, i) => [r.no || i + 1, r.name, r.plate, r.dIn ? dmy(r.dIn) : '', r.dOut ? dmy(r.dOut) : '', REG_ST[regSt(r)][0], r.note || '']))), 'text/csv;charset=utf-8');
   if (S.dtab === 'perm') download(`ช่องประจำ-${today()}.csv`, toCSV([['ชื่อ-นามสกุล', 'รหัสพนักงาน', 'ทะเบียนรถ', 'แผนก', 'ฝ่าย', 'สถานที่', 'หมายเลขช่อง', 'สถานะ', 'แก้ไขล่าสุด', 'แก้ไขโดย']]
     .concat(dataRowsPerm(q, fz, f).map(p => [p.name, p.empId, p.plate, p.dept, p.division, zoneName(p.zone), p.slot, p.active ? 'ใช้งานอยู่' : 'คืนช่องแล้ว', fmtTs(p.updatedAt), p.updatedBy || '']))), 'text/csv;charset=utf-8');
@@ -2040,8 +2207,17 @@ async function act(b) {
     if (a === 'del-temp' && !isGuard && !canEditTemp(db.temp.find(x => x.id === id))) return toast('ไม่มีสิทธิ์ลบรายการนี้');
   }
   if ((a === 'edit-temp' || a === 'cancel-temp') && !isAdmin && !canEditTemp(db.temp.find(x => x.id === id))) return toast('แก้หรือยกเลิกได้เฉพาะรายการที่คุณเพิ่มเอง');
+  if (a.startsWith('q-') && !isAdmin) return toast('เฉพาะผู้ดูแลระบบเท่านั้น');
   const z = getZone(S.zone);
   switch (a) {
+    case 'q-open': S.tab = 'data'; S.dtab = 'queue'; saveUi(); renderAll(); return window.scrollTo({ top: 0 });
+    case 'q-more': S.qAll = !S.qAll; return renderQueue();
+    case 'q-add': return editQueue();
+    case 'q-edit': return editQueue(id);
+    case 'q-up': case 'q-down': { const w = qWait(), i = w.findIndex(x => x.id === id); if (i < 0) return; return qMoveTo(id, a === 'q-up' ? i - 1 : i + 1); }
+    case 'q-confirm': return confirmQueue(id);
+    case 'q-notify': try { localStorage.setItem('q_notify', String(+id)); } catch (e) {} return renderAll();
+    case 'q-unreserve': { const e = db.queue.find(x => x.id === id); if (!e || !await askConfirm(`ยกเลิกการจองช่องของ <b>${esc(e.name)}</b>? จะกลับไปรอคิวตามลำดับเดิม`, 'ยกเลิกการจอง', true)) return; const r = { ...e }; delete r.assign; touch(r, 'ยกเลิกการจองช่อง กลับเข้าคิว'); await put('queue', r).catch(() => {}); return toast('กลับเข้าคิวแล้ว'); }
     case 'stage-bg': if (!S.sel) return; S.sel = null; return keepScroll(renderMap);
     case 'p-close': S.sel = null; return keepScroll(renderMap);
     case 'sel-slot': return selPick({ zone: S.zone, slot: b.dataset.slot });
@@ -2068,7 +2244,7 @@ async function act(b) {
     case 'ck-open': { const c = db.checks.find(x => x.id === id); if (c) { S.cZone = c.zone; S.cDate = c.date; S.cShift = ckShiftOf(c); S.cSlot = null; showTab('chk'); } return; }
     case 'perm-here': return openSheet({ type: 'perm', zone: S.zone, slot: S.sel.slot });
     case 'new-temp': return openSheet({ type: 'temp', zone: S.tab === 'today' && S.tZone ? S.tZone : undefined, date: S.tab === 'today' ? S.tDate : S.vDate, from: S.tab === 'today' ? '08:00' : S.vFrom, to: S.tab === 'today' ? '17:00' : S.vTo });
-    case 'new-perm-or-temp': if (S.dtab === 'reg') return editReg(); if (S.dtab === 'chk') { S.cDate = today(); S.cSlot = null; return showTab('chk'); } return S.dtab === 'perm' ? openSheet({ type: 'perm' }) : openSheet({ type: 'temp', date: today(), from: '08:00', to: '17:00' });
+    case 'new-perm-or-temp': if (S.dtab === 'queue') return editQueue(); if (S.dtab === 'reg') return editReg(); if (S.dtab === 'chk') { S.cDate = today(); S.cSlot = null; return showTab('chk'); } return S.dtab === 'perm' ? openSheet({ type: 'perm' }) : openSheet({ type: 'temp', date: today(), from: '08:00', to: '17:00' });
     case 'close-sheet': return closeSheet();
     case 'dpick': { const d0 = $('bDate').value || today(); $('bDateTo').value = b.dataset.d === '0' ? '' : dpickTo(b, d0); if (b.dataset.d === '0') sheetWd = []; return refreshSheetSlots(); }
     case 'wpick': { const w = +b.dataset.w; sheetWd = sheetWd.includes(w) ? sheetWd.filter(x => x !== w) : sheetWd.concat(w); return refreshSheetSlots(); }
@@ -2125,7 +2301,7 @@ async function act(b) {
     case 'per-view': perState().view = b.dataset.v; return renderPeriod();
     case 'per-xlsx': return exportPeriodXlsx();
     case 'import': return $('importFile').click();
-    case 'backup': return download(`ที่จอดรถ-สำรอง-${today()}.json`, JSON.stringify({ app: 'parking', at: Date.now(), zones: db.zones, permanent: db.permanent, temp: db.temp, trash: db.trash, reg: db.reg, checks: db.checks }, null, 2), 'application/json');
+    case 'backup': return download(`ที่จอดรถ-สำรอง-${today()}.json`, JSON.stringify({ app: 'parking', at: Date.now(), zones: db.zones, permanent: db.permanent, temp: db.temp, trash: db.trash, reg: db.reg, checks: db.checks, queue: db.queue }, null, 2), 'application/json');
     case 'restore': return $('restoreFile').click();
     case 'relock': try { await rebuildLocks(); toast('ตรวจและสร้างดัชนีใหม่แล้ว'); } catch (e) { writeErr(e); } return;
     case 'restore-trash': return restoreTrash(id);
@@ -2243,9 +2419,9 @@ async function restoreBackup(f) {
     if (!Array.isArray(d.zones) || !Array.isArray(d.permanent) || !Array.isArray(d.temp)) throw 0;
     if (!await askConfirm(`กู้คืนจากไฟล์ ${esc(f.name)}? ข้อมูลปัจจุบันทั้งหมดจะถูกแทนที่ และทุกคนจะเห็นทันที (สถานที่ ${d.zones.length} ช่องประจำ ${d.permanent.length} จองชั่วคราว ${d.temp.length})`, 'กู้คืน', true, 'กู้คืนข้อมูลทั้งหมด')) return;
     const clean = (r, i) => { r = { ...r }; r.id = String(r.id || uid()).replace(/[\/.#$\[\]]/g, '_').slice(0, 120); if (i != null) r.ord = i; return r; };
-    const keepChk = !Array.isArray(d.checks), ops = [...docs.entries()].filter(([, v]) => !(keepChk && v.docKind === 'check') && !(!Array.isArray(d.reg) && v.docKind === 'reg')).map(([id]) => ({ del: id }));   // ไฟล์สำรองรุ่นเก่าไม่มีผลตรวจ/ทะเบียน: เก็บของเดิมไว้
+    const keepChk = !Array.isArray(d.checks), ops = [...docs.entries()].filter(([, v]) => !(keepChk && v.docKind === 'check') && !(!Array.isArray(d.reg) && v.docKind === 'reg') && !(!Array.isArray(d.queue) && v.docKind === 'queue')).map(([id]) => ({ del: id }));   // ไฟล์สำรองรุ่นเก่าไม่มีผลตรวจ/ทะเบียน: เก็บของเดิมไว้
     d.zones.forEach((z, i) => ops.push({ kind: 'zone', rec: clean(z, i) })); d.permanent.forEach(p => ops.push({ kind: 'perm', rec: clean(p) }));
-    d.temp.forEach(t => ops.push({ kind: 'temp', rec: clean(t) })); (d.trash || []).forEach(t => ops.push({ kind: 'trash', rec: clean(t) })); (d.reg || []).forEach(t => ops.push({ kind: 'reg', rec: clean(t) })); (d.checks || []).forEach(t => ops.push({ kind: 'check', rec: clean(t) }));
+    d.temp.forEach(t => ops.push({ kind: 'temp', rec: clean(t) })); (d.trash || []).forEach(t => ops.push({ kind: 'trash', rec: clean(t) })); (d.reg || []).forEach(t => ops.push({ kind: 'reg', rec: clean(t) })); (d.checks || []).forEach(t => ops.push({ kind: 'check', rec: clean(t) })); (d.queue || []).forEach(t => ops.push({ kind: 'queue', rec: clean(t) }));
     const last = new Map(); ops.forEach(o => last.set(o.del || o.rec.id, o));   // ลบก่อนแล้วเขียนทับด้วยรายการในไฟล์
     await writeOps([...last.values()]); await rebuildLocks().catch(console.error);
     toast('กู้คืนข้อมูลแล้ว');
@@ -2371,6 +2547,8 @@ function bindEvents() {
   document.addEventListener('input', e => { if (['uQ', 'uRole', 'uSt'].includes(e.target.id)) userFilter(); });
   document.addEventListener('change', e => {
     const t = e.target;
+    if (t.dataset && t.dataset.qrank) return qMoveTo(t.dataset.qrank, (+t.value || 1) - 1);
+    if (t.id === 'qHolder') { const h = db.permanent.find(p => p.id === t.value); if (h) { $('qName').value = h.name || ''; $('qEmp').value = h.empId || ''; $('qPlate').value = h.plate || ''; $('qDept').value = h.dept || ''; $('qDiv').value = h.division || ''; if ($('qZone').value === 'any') $('qZone').value = h.zone; } return; }
     if (['uRole', 'uSt'].includes(t.id)) return userFilter();
     if (t.id === 'mvRange') { S.mvRange = +t.value || 90; return renderSet(); }
     if (t.dataset && t.dataset.roleFor) return setRole(t.dataset.roleFor, t.value);
