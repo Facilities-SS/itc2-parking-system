@@ -1042,3 +1042,9 @@ button.rcard{font:inherit;text-align:left;cursor:pointer}
 .qbar-b:hover:not(:disabled){background:var(--paper2)}
 .qbar-b.on{background:var(--sign-soft);outline:1px solid var(--sign)}
 .qbar-b:disabled{cursor:default;opacity:.6}
+
+/* ไม่ให้เมาส์เป็นรูป I-beam บนข้อความทั่วไป — ใช้เฉพาะช่องกรอก */
+body{cursor:default}
+input:not([type=checkbox]):not([type=radio]):not([type=date]):not([type=time]):not([type=file]),textarea,[contenteditable="true"]{cursor:text}
+select,label[for],summary,[role=button],[data-act],[data-tab],[data-dtab]{cursor:pointer}
+button:disabled,[disabled]{cursor:not-allowed}

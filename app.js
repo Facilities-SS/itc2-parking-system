@@ -1804,16 +1804,16 @@ function renderQueue() {
   $('dNew').textContent = '+ เพิ่มเข้าคิว'; $('dImport').hidden = true;
   const q = $('dQ').value.trim().toLowerCase(), fz = $('dZone').value, f = $('dStatus').value;
   const soon = vac.filter(v => v.days <= nd), now0 = vac.filter(v => v.days === 0);
-  const card = (num, unit, title, sub, ico, cls, k) => `<button type="button" class="rcard ${cls}" data-act="q-card" data-f="${k}"><span class="rc-t">${title}</span><span class="rc-i">${ico}</span><b class="rc-n">${num}<small> ${unit}</small></b><span class="rc-s">${sub}</span></button>`;
+  const card = (num, unit, title, sub, ico, cls, k) => `<button type="button" class="rcard ${cls}${S.qF && S.qF.t === 'card' && S.qF.v === k ? ' on' : ''}" aria-pressed="${!!(S.qF && S.qF.t === 'card' && S.qF.v === k)}" data-act="q-card" data-f="${k}"><span class="rc-t">${title}</span><span class="rc-i">${ico}</span><b class="rc-n">${num}<small> ${unit}</small></b><span class="rc-s">${sub}</span></button>`;
   $('dCards').hidden = false;
   $('dCards').innerHTML = card(wait.length, 'คน', 'รอคิวทั้งหมด', 'คิวรวม PILOT PLANT และบ่อบำบัด', '≡', 'c-all', 'wait')
     + card(wait.filter(e => e.level === 'exec').length, 'คน', 'ผู้บริหารในคิว', 'ลำดับตั้งเองโดยผู้ดูแล', '★', 'c-soon', 'exec')
     + card(soon.length, 'ช่อง', `ว่างภายใน ${nd} วัน`, `ว่างแล้ววันนี้ ${now0.length} ช่อง`, '⏱', 'c-ok', 'vac')
     + card(res.length, 'คน', 'จองช่องแล้ว', 'รอถึงวันเริ่มใช้ช่อง', '✓', 'c-all', 'res');
   const view = S.qView === 'dash' ? 'dash' : 'list';
-  $('dTable').parentElement.hidden = view === 'dash';
+  $('dTable').parentElement.hidden = false;
   $('qFore').hidden = false;
-  if (view === 'dash') { $('qFore').innerHTML = qToggle(view) + qDashHtml(vac); $('dCount').textContent = `รอคิว ${wait.length} คน`; return; }
+  if (view === 'dash') { $('qFore').innerHTML = qToggle(view) + qDashHtml(vac); return renderQRows(wait, res, vac, fz, f, q); }
   const nowV = vac.filter(v => v.days === 0), futV = vac.filter(v => v.days > 0 && v.days <= 180);
   const nowRows = perm.map(z => { const l = nowV.filter(v => v.zone === z.id); if (!l.length) return ''; const c = qCands({ zone: z.id }), c0 = c[0];
     return `<tr class="q-soon"><td class="nw"><b>${esc(z.name)}</b></td><td class="nw"><span class="status st-free">ว่างแล้ว ${l.length} ช่อง</span></td><td><div class="q-chips">${l.map(v => c0 ? `<button type="button" class="q-chip" data-act="q-confirm" data-id="${esc(v.zone)}|${esc(v.slot)}" title="ยืนยันให้จอดช่อง ${esc(v.slot)}">${esc(v.slot)}</button>` : `<span class="q-chip off">${esc(v.slot)}</span>`).join('')}</div></td>
@@ -1825,8 +1825,14 @@ function renderQueue() {
   $('qFore').innerHTML = qToggle(view) + `<div class="card"><div class="per-th"><h3>ช่องว่างที่คาดการณ์ <small class="muted" style="font-weight:500">ว่างแล้ว ${nowV.length} · ภายใน 180 วัน ${futV.length} ช่อง</small></h3><div class="row-gap"><span class="muted">แจ้งเตือนล่วงหน้า</span><div class="seg">${[7, 14, 30].map(n => `<button type="button" data-act="q-notify" data-id="${n}" aria-selected="${n === nd}">${n} วัน</button>`).join('')}</div></div></div>
     <p class="muted" style="margin:0 0 10px;font-size:.88rem">คิดจากช่องที่ยังไม่มีผู้ใช้ วันสุดท้ายที่ใช้ช่อง และวันที่กำหนดย้ายช่อง ระบบแนะนำคนแรกในคิวที่ตรงกับสถานที่นั้น (แถวสีเหลืองคือช่องที่ว่างแล้วหรืออยู่ในช่วงแจ้งเตือน)</p>
     <div class="table-wrap q-scroll"><table class="tbl"><thead><tr><th>ช่อง</th><th>ว่างเมื่อ</th><th>สาเหตุ / เลขช่อง</th><th>คิวที่แนะนำ</th><th></th></tr></thead><tbody>${nowRows}${futRows || (nowRows ? '' : '<tr><td colspan="5" class="muted" style="text-align:center;padding:22px">ยังไม่มีช่องที่คาดว่าจะว่าง</td></tr>')}</tbody></table></div></div>`;
-  const rows = [...wait, ...res].filter(e => (!fz || e.zone === 'any' || e.zone === fz) && (!f || (f === 'wait' ? !e.assign : f === 'res' ? !!e.assign : e.level === 'exec')) && (!q || [e.name, e.empId, e.plate, e.dept, e.division, e.note].join(' ').toLowerCase().includes(q)));
-  $('dCount').textContent = `${rows.length} รายการ`;
+  return renderQRows(wait, res, vac, fz, f, q);
+}
+function qFOk(e, fset) { const F = S.qF; if (!F) return true; if (F.t === 'card') return F.v === 'wait' ? !e.assign : F.v === 'exec' ? e.level === 'exec' : F.v === 'res' ? !!e.assign : true; return fset ? fset.has(e.id) : true; }
+function qFTitle() { const F = S.qF; if (!F) return ''; if (F.t === 'card') return { wait: 'รอคิวทั้งหมด', exec: 'ผู้บริหารในคิว', res: 'จองช่องแล้ว' }[F.v] || ''; const r = qDrillData(F, qWait(), vacancies()); return r ? r.title : ''; }
+function renderQRows(wait, res, vac, fz, f, q) {
+  const fset = S.qF && S.qF.t !== 'card' ? new Set(((qDrillData(S.qF, wait, vac) || {}).people || []).map(e => e.id)) : null;
+  const rows = [...wait, ...res].filter(e => qFOk(e, fset) && (!fz || e.zone === 'any' || e.zone === fz) && (!f || (f === 'wait' ? !e.assign : f === 'res' ? !!e.assign : e.level === 'exec')) && (!q || [e.name, e.empId, e.plate, e.dept, e.division, e.note].join(' ').toLowerCase().includes(q)));
+  $('dCount').innerHTML = `${rows.length} รายการ` + (S.qF ? ` · กรอง: <b>${esc(qFTitle())}</b> <button class="link" type="button" data-act="q-f-x">ล้างตัวกรอง</button>` : '');
   $('dTable').innerHTML = `<thead><tr><th>อันดับ</th><th>ชื่อ-นามสกุล</th><th>รหัส</th><th>ทะเบียน</th><th>แผนก / ฝ่าย</th><th>ต้องการ</th><th>สถานะ</th><th></th></tr></thead><tbody>` +
     (rows.map(e => { const r = qRank(e);
       const rk = e.assign ? '<span class="muted">—</span>' : `<span class="q-rank"><select data-qrank="${esc(e.id)}" aria-label="เลือกอันดับ">${wait.map((_, i) => `<option value="${i + 1}"${i + 1 === r ? ' selected' : ''}>${i + 1}</option>`).join('')}</select><button class="btn icon sm" type="button" data-act="q-up" data-id="${esc(e.id)}" aria-label="เลื่อนขึ้น">↑</button><button class="btn icon sm" type="button" data-act="q-down" data-id="${esc(e.id)}" aria-label="เลื่อนลง">↓</button></span>`;
@@ -1861,7 +1867,7 @@ function qDrillHtml(d, wait, vac) {
 }
 function qBars(title, items, note, key) {
   const mx = Math.max(1, ...items.map(i => i.n));
-  return `<div class="card"><h3>${title}</h3>${items.some(i => i.n) ? items.map(i => { const on = S.qDrill && S.qDrill.t === key && String(S.qDrill.v) === String(i.v); return `<button type="button" class="qbar qbar-b${on ? ' on' : ''}" data-act="q-drill" data-t="${key}" data-v="${esc(i.v)}" aria-pressed="${on}" ${i.n ? '' : 'disabled'}><span class="qb-l">${esc(i.l)}</span><span class="qb-t"><i style="width:${Math.round(i.n / mx * 100)}%${i.c ? ';background:' + i.c : ''}"></i></span><b>${i.n}</b></button>`; }).join('') : '<p class="muted">ยังไม่มีข้อมูล</p>'}${note ? `<p class="muted" style="font-size:.85rem;margin-top:8px">${note}</p>` : ''}</div>`;
+  return `<div class="card"><h3>${title}</h3>${items.some(i => i.n) ? items.map(i => { const cur = S.qDrill || S.qF, on = !!cur && cur.t === key && String(cur.v) === String(i.v); return `<button type="button" class="qbar qbar-b${on ? ' on' : ''}" data-act="q-drill" data-t="${key}" data-v="${esc(i.v)}" aria-pressed="${on}" ${i.n ? '' : 'disabled'}><span class="qb-l">${esc(i.l)}</span><span class="qb-t"><i style="width:${Math.round(i.n / mx * 100)}%${i.c ? ';background:' + i.c : ''}"></i></span><b>${i.n}</b></button>`; }).join('') : '<p class="muted">ยังไม่มีข้อมูล</p>'}${note ? `<p class="muted" style="font-size:.85rem;margin-top:8px">${note}</p>` : ''}</div>`;
 }
 function qDashHtml(vac) {
   const wait = qWait(), res = db.queue.filter(e => e.assign), now = Date.now(), perm = permZones(), nd = qNotify();
@@ -1875,7 +1881,7 @@ function qDashHtml(vac) {
   const miss = [{ l: 'ข้อมูลครบ', v: 'ok', n: wait.filter(e => !qMiss(e).length).length, c: 'var(--go)' }, { l: 'ขาดทะเบียนรถ', v: 'plate', n: wait.filter(e => !String(e.plate || '').trim()).length, c: 'var(--mark)' }, { l: 'ขาดรหัสพนักงาน', v: 'emp', n: wait.filter(e => !String(e.empId || '').trim()).length, c: 'var(--mark)' }];
   const bal = perm.map(z => { const w = wait.filter(e => e.zone === z.id || e.zone === 'any').length, f = vac.filter(v => v.zone === z.id && v.days <= 30).length; return `<tr><td><b>${esc(z.name)}</b></td><td><button class="link" type="button" data-act="q-drill" data-t="zneed" data-v="${esc(z.id)}">${w} คน</button></td><td><button class="link" type="button" data-act="q-drill" data-t="zvac" data-v="${esc(z.id)}">${f} ช่อง</button></td><td>${f >= w ? '<span class="status st-free">เพียงพอ</span>' : `<span class="status st-soon">ขาดอีก ${w - f}</span>`}</td></tr>`; }).join('');
   return `<div class="qgrid">${qBars('รอคิวตามสถานที่ที่ต้องการ', zN, '', 'zone')}${qBars('ประเภทคำขอ', kN, '', 'kind')}${qBars('ระยะเวลาที่รอคิวมาแล้ว', ageB, `เฉลี่ย ${avg} วัน`, 'age')}${qBars('ช่องว่างที่คาดการณ์ (จำนวนช่อง)', vacB, '', 'vac')}${qBars('รอคิวตามฝ่าย', dv, '', 'div')}${qBars('ความครบถ้วนของข้อมูล', miss, 'รอข้อมูลก่อนจะยืนยันให้จอดวันนี้ไม่ได้', 'miss')}</div>
-    ${S.qDrill ? qDrillHtml(S.qDrill, wait, vac) : '<p class="muted" style="margin:10px 2px 0;font-size:.88rem">กดที่แท่งกราฟหรือตัวเลขเพื่อดูรายชื่อ / ช่องว่างที่เกี่ยวข้อง</p>'}
+    ${S.qDrill ? qDrillHtml(S.qDrill, wait, vac) : '<p class="muted" style="margin:10px 2px 0;font-size:.88rem">กดการ์ดหรือแท่งกราฟเพื่อกรองรายชื่อในตารางด้านล่าง</p>'}
     <div class="qgrid" style="margin-top:14px"><div class="card"><h3>ความต้องการเทียบช่องว่าง (30 วัน)</h3><div class="table-wrap"><table class="tbl"><thead><tr><th>สถานที่</th><th>คนรอ (รวมที่ได้ทั้งสองที่)</th><th>ช่องว่างภายใน 30 วัน</th><th></th></tr></thead><tbody>${bal || '<tr><td colspan="4" class="muted">ไม่มีสถานที่ช่องประจำ</td></tr>'}</tbody></table></div></div>
     <div class="card"><h3>รอนานที่สุด 5 อันดับ</h3><div class="table-wrap"><table class="tbl"><thead><tr><th>อันดับ</th><th>ชื่อ-นามสกุล</th><th>รอมาแล้ว</th><th>ต้องการ</th></tr></thead><tbody>${oldest.map(e => `<tr><td>${qRank(e)}</td><td><b>${esc(e.name)}</b>${e.level === 'exec' ? ' <span class="status st-vip">ผู้บริหาร</span>' : ''}</td><td class="nw">${age(e)} วัน</td><td>${esc(qWant(e))}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">ไม่มีคนรอคิว</td></tr>'}</tbody></table></div><p class="muted" style="margin-top:8px;font-size:.85rem">จองช่องแล้ว ${res.length} คน · ช่องจะว่างภายใน ${nd} วัน ${vac.filter(v => v.days <= nd).length} ช่อง</p></div></div>`;
 }
@@ -2413,9 +2419,10 @@ async function act(b) {
     case 'ct-csv': return exportCountCsv();
     case 'ct-xlsx': return exportCountXlsx();
     case 'q-open': S.tab = 'data'; S.dtab = 'queue'; saveUi(); renderAll(); return window.scrollTo({ top: 0 });
-    case 'q-drill': { const t = b.dataset.t, v = b.dataset.v; S.qDrill = S.qDrill && S.qDrill.t === t && String(S.qDrill.v) === v ? null : { t, v }; renderData(); if (S.qDrill) { const el = $('qDrill'); if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } return; }
+    case 'q-drill': { const t = b.dataset.t, v = b.dataset.v, slotT = t === 'vac' || t === 'zvac', cur = slotT ? S.qDrill : S.qF, same = cur && cur.t === t && String(cur.v) === v; S.qDrill = null; S.qF = null; if (!same) { if (slotT) S.qDrill = { t, v }; else S.qF = { t, v }; } renderData(); const el = $(slotT ? 'qDrill' : 'dTable'); if (!same && el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
     case 'q-drill-x': S.qDrill = null; return renderData();
-    case 'q-card': { const f = b.dataset.f; if (f === 'vac') { S.qView = 'list'; S.qDrill = null; return renderData(); } S.qView = 'list'; $('dStatus').value = f; $('dQ').value = ''; $('dZone').value = ''; renderData(); const tb = $('dTable'); if (tb) tb.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
+    case 'q-f-x': S.qF = null; return renderData();
+    case 'q-card': { const f = b.dataset.f; S.qDrill = null; if (f === 'vac') { S.qF = null; S.qView = 'list'; return renderData(); } S.qF = S.qF && S.qF.t === 'card' && S.qF.v === f ? null : { t: 'card', v: f }; $('dStatus').value = ''; renderData(); return; }
     case 'q-view': S.qView = id === 'dash' ? 'dash' : 'list'; S.qDrill = null; return renderData();
     case 'q-add': return editQueue();
     case 'q-edit': return editQueue(id);
