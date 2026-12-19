@@ -1804,12 +1804,12 @@ function renderQueue() {
   $('dNew').textContent = '+ เพิ่มเข้าคิว'; $('dImport').hidden = true;
   const q = $('dQ').value.trim().toLowerCase(), fz = $('dZone').value, f = $('dStatus').value;
   const soon = vac.filter(v => v.days <= nd), now0 = vac.filter(v => v.days === 0);
-  const card = (num, unit, title, sub, ico, cls) => `<div class="rcard ${cls}" style="cursor:default"><span class="rc-t">${title}</span><span class="rc-i">${ico}</span><b class="rc-n">${num}<small> ${unit}</small></b><span class="rc-s">${sub}</span></div>`;
+  const card = (num, unit, title, sub, ico, cls, k) => `<button type="button" class="rcard ${cls}" data-act="q-card" data-f="${k}"><span class="rc-t">${title}</span><span class="rc-i">${ico}</span><b class="rc-n">${num}<small> ${unit}</small></b><span class="rc-s">${sub}</span></button>`;
   $('dCards').hidden = false;
-  $('dCards').innerHTML = card(wait.length, 'คน', 'รอคิวทั้งหมด', 'คิวรวม PILOT PLANT และบ่อบำบัด', '≡', 'c-all')
-    + card(wait.filter(e => e.level === 'exec').length, 'คน', 'ผู้บริหารในคิว', 'ลำดับตั้งเองโดยผู้ดูแล', '★', 'c-soon')
-    + card(soon.length, 'ช่อง', `ว่างภายใน ${nd} วัน`, `ว่างแล้ววันนี้ ${now0.length} ช่อง`, '⏱', 'c-ok')
-    + card(res.length, 'คน', 'จองช่องแล้ว', 'รอถึงวันเริ่มใช้ช่อง', '✓', 'c-all');
+  $('dCards').innerHTML = card(wait.length, 'คน', 'รอคิวทั้งหมด', 'คิวรวม PILOT PLANT และบ่อบำบัด', '≡', 'c-all', 'wait')
+    + card(wait.filter(e => e.level === 'exec').length, 'คน', 'ผู้บริหารในคิว', 'ลำดับตั้งเองโดยผู้ดูแล', '★', 'c-soon', 'exec')
+    + card(soon.length, 'ช่อง', `ว่างภายใน ${nd} วัน`, `ว่างแล้ววันนี้ ${now0.length} ช่อง`, '⏱', 'c-ok', 'vac')
+    + card(res.length, 'คน', 'จองช่องแล้ว', 'รอถึงวันเริ่มใช้ช่อง', '✓', 'c-all', 'res');
   const view = S.qView === 'dash' ? 'dash' : 'list';
   $('dTable').parentElement.hidden = view === 'dash';
   $('qFore').hidden = false;
@@ -1837,23 +1837,45 @@ function renderQueue() {
       || '<tr><td colspan="8" class="muted" style="text-align:center;padding:28px">ยังไม่มีคนรอคิว กด "+ เพิ่มเข้าคิว"</td></tr>') + '</tbody>';
 }
 const qToggle = v => `<div class="per-th" style="margin-bottom:10px"><div class="seg" role="tablist">${[['list', 'รายการและช่องว่าง'], ['dash', 'Dashboard']].map(([k, t]) => `<button type="button" role="tab" data-act="q-view" data-id="${k}" aria-selected="${v === k}">${t}</button>`).join('')}</div></div>`;
-function qBars(title, items, note) {
+const Q_AGE = [[0, 6, 'ไม่ถึง 7 วัน'], [7, 29, '7–29 วัน'], [30, 89, '30–89 วัน'], [90, 1e9, '90 วันขึ้นไป']];
+const Q_VAC = [[0, 0, 'ว่างแล้ว'], [1, 7, 'ใน 7 วัน'], [8, 14, '8–14 วัน'], [15, 30, '15–30 วัน'], [31, 60, '31–60 วัน'], [61, 180, '61–180 วัน']];
+const qAge = e => Math.max(0, Math.floor((Date.now() - (e.createdAt || Date.now())) / 864e5));
+/* รายการที่ตรงกับแท่งที่กด: คืน {title, people} หรือ {title, slots} */
+function qDrillData(d, wait, vac) {
+  const k = d.t, v = d.v;
+  if (k === 'zone') return { title: v === 'any' ? 'รอคิว: ได้ทั้งสองสถานที่' : `รอคิว: ${zoneName(v)}`, people: wait.filter(e => e.zone === v) };
+  if (k === 'kind') return { title: `ประเภทคำขอ: ${Q_KIND[v]}`, people: wait.filter(e => e.kind === v) };
+  if (k === 'age') { const r = Q_AGE[+v]; return { title: `รอมาแล้ว ${r[2]}`, people: wait.filter(e => qAge(e) >= r[0] && qAge(e) <= r[1]) }; }
+  if (k === 'div') return { title: `ฝ่าย: ${v}`, people: wait.filter(e => (e.division || '—') === v) };
+  if (k === 'miss') return { title: v === 'ok' ? 'ข้อมูลครบ' : v === 'plate' ? 'ขาดทะเบียนรถ' : 'ขาดรหัสพนักงาน', people: wait.filter(e => v === 'ok' ? !qMiss(e).length : v === 'plate' ? !String(e.plate || '').trim() : !String(e.empId || '').trim()) };
+  if (k === 'vac') { const r = Q_VAC[+v]; return { title: `ช่องว่าง: ${r[2]}`, slots: vac.filter(x => x.days >= r[0] && x.days <= r[1]) }; }
+  if (k === 'zneed') return { title: `คนรอ ${zoneName(v)} (รวมที่ได้ทั้งสองที่)`, people: wait.filter(e => e.zone === v || e.zone === 'any') };
+  if (k === 'zvac') return { title: `ช่องว่างภายใน 30 วัน: ${zoneName(v)}`, slots: vac.filter(x => x.zone === v && x.days <= 30) };
+  return null;
+}
+function qDrillHtml(d, wait, vac) {
+  const r = qDrillData(d, wait, vac); if (!r) return '';
+  const body = r.slots ? `<thead><tr><th>ช่อง</th><th>ว่างเมื่อ</th><th>สาเหตุ</th><th>คิวที่แนะนำ</th><th></th></tr></thead><tbody>${r.slots.map(v => { const c0 = qCands(v)[0]; return `<tr><td class="nw"><b>${esc(zoneName(v.zone))}</b> ช่อง <b>${esc(v.slot)}</b></td><td class="nw">${v.days ? `อีก ${v.days} วัน <span class="sub">${fmtDate(v.date)}</span>` : '<span class="status st-free">ว่างแล้ว</span>'}</td><td class="sub">${esc(v.why)}</td><td>${c0 ? `คิวที่ ${qRank(c0)} <b>${esc(c0.name)}</b>` : '<span class="muted">—</span>'}</td><td class="keep nw">${c0 ? `<button class="btn pri sm" type="button" data-act="q-confirm" data-id="${esc(v.zone)}|${esc(v.slot)}">ยืนยันให้จอด</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">ไม่มีรายการ</td></tr>'}</tbody>`
+    : `<thead><tr><th>อันดับ</th><th>ชื่อ-นามสกุล</th><th>รหัส</th><th>ทะเบียน</th><th>แผนก / ฝ่าย</th><th>ต้องการ</th><th>รอมาแล้ว</th><th></th></tr></thead><tbody>${r.people.map(e => `<tr><td>${qRank(e)}</td><td><b>${esc(e.name)}</b>${e.level === 'exec' ? ' <span class="status st-vip">ผู้บริหาร</span>' : ''}<div class="sub">${Q_KIND[e.kind]}</div></td><td class="nw">${e.empId ? esc(e.empId) : '<span class="status st-soon">รอข้อมูล</span>'}</td><td class="nw">${e.plate ? esc(e.plate) : '<span class="status st-soon">รอข้อมูล</span>'}</td><td>${esc(e.dept || '')}<div class="sub">${esc(e.division || '')}</div></td><td>${esc(qWant(e))}</td><td class="nw">${qAge(e)} วัน</td><td class="keep nw"><button class="link" type="button" data-act="q-edit" data-id="${esc(e.id)}">แก้ไข</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">ไม่มีรายการ</td></tr>'}</tbody>`;
+  return `<div class="card" id="qDrill" style="margin-top:14px"><div class="per-th"><h3>${esc(r.title)} <small class="muted" style="font-weight:500">${(r.slots || r.people).length} รายการ</small></h3><button class="btn ghost sm" type="button" data-act="q-drill-x">ปิดรายการ</button></div><div class="table-wrap q-scroll"><table class="tbl">${body}</table></div></div>`;
+}
+function qBars(title, items, note, key) {
   const mx = Math.max(1, ...items.map(i => i.n));
-  return `<div class="card"><h3>${title}</h3>${items.some(i => i.n) ? items.map(i => `<div class="qbar"><span class="qb-l">${esc(i.l)}</span><span class="qb-t"><i style="width:${Math.round(i.n / mx * 100)}%${i.c ? ';background:' + i.c : ''}"></i></span><b>${i.n}</b></div>`).join('') : '<p class="muted">ยังไม่มีข้อมูล</p>'}${note ? `<p class="muted" style="font-size:.85rem;margin-top:8px">${note}</p>` : ''}</div>`;
+  return `<div class="card"><h3>${title}</h3>${items.some(i => i.n) ? items.map(i => { const on = S.qDrill && S.qDrill.t === key && String(S.qDrill.v) === String(i.v); return `<button type="button" class="qbar qbar-b${on ? ' on' : ''}" data-act="q-drill" data-t="${key}" data-v="${esc(i.v)}" aria-pressed="${on}" ${i.n ? '' : 'disabled'}><span class="qb-l">${esc(i.l)}</span><span class="qb-t"><i style="width:${Math.round(i.n / mx * 100)}%${i.c ? ';background:' + i.c : ''}"></i></span><b>${i.n}</b></button>`; }).join('') : '<p class="muted">ยังไม่มีข้อมูล</p>'}${note ? `<p class="muted" style="font-size:.85rem;margin-top:8px">${note}</p>` : ''}</div>`;
 }
 function qDashHtml(vac) {
   const wait = qWait(), res = db.queue.filter(e => e.assign), now = Date.now(), perm = permZones(), nd = qNotify();
-  const age = e => Math.max(0, Math.floor((now - (e.createdAt || now)) / 864e5)), cnt = (l, f) => { const m = new Map(); l.forEach(e => { const k = f(e); m.set(k, (m.get(k) || 0) + 1); }); return m; };
+  const age = qAge, cnt = (l, f) => { const m = new Map(); l.forEach(e => { const k = f(e); m.set(k, (m.get(k) || 0) + 1); }); return m; };
   const avg = wait.length ? Math.round(wait.reduce((a, e) => a + age(e), 0) / wait.length) : 0, oldest = wait.slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).slice(0, 5);
-  const bucket = (days, ranges) => ranges.map(([a, b, l]) => ({ l, n: days.filter(d => d >= a && d <= b).length }));
-  const ageB = bucket(wait.map(age), [[0, 6, 'ไม่ถึง 7 วัน'], [7, 29, '7–29 วัน'], [30, 89, '30–89 วัน'], [90, 1e9, '90 วันขึ้นไป']]);
-  const vacB = bucket(vac.map(v => v.days), [[0, 0, 'ว่างแล้ว'], [1, 7, 'ใน 7 วัน'], [8, 14, '8–14 วัน'], [15, 30, '15–30 วัน'], [31, 60, '31–60 วัน'], [61, 180, '61–180 วัน']]);
-  const zN = [{ l: 'ได้ทั้งสองสถานที่', n: wait.filter(e => e.zone === 'any').length, c: '#8A94A0' }, ...perm.map(z => ({ l: z.name, n: wait.filter(e => e.zone === z.id).length }))];
-  const kN = Object.entries(Q_KIND).map(([k, l]) => ({ l, n: wait.filter(e => e.kind === k).length }));
-  const dv = [...cnt(wait, e => e.division || '—').entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([l, n]) => ({ l, n }));
-  const miss = [{ l: 'ข้อมูลครบ', n: wait.filter(e => !qMiss(e).length).length, c: 'var(--go)' }, { l: 'ขาดทะเบียนรถ', n: wait.filter(e => !String(e.plate || '').trim()).length, c: 'var(--mark)' }, { l: 'ขาดรหัสพนักงาน', n: wait.filter(e => !String(e.empId || '').trim()).length, c: 'var(--mark)' }];
-  const bal = perm.map(z => { const w = wait.filter(e => e.zone === z.id || e.zone === 'any').length, f = vac.filter(v => v.zone === z.id && v.days <= 30).length; return `<tr><td><b>${esc(z.name)}</b></td><td>${w} คน</td><td>${f} ช่อง</td><td>${f >= w ? '<span class="status st-free">เพียงพอ</span>' : `<span class="status st-soon">ขาดอีก ${w - f}</span>`}</td></tr>`; }).join('');
-  return `<div class="qgrid">${qBars('รอคิวตามสถานที่ที่ต้องการ', zN)}${qBars('ประเภทคำขอ', kN)}${qBars('ระยะเวลาที่รอคิวมาแล้ว', ageB, `เฉลี่ย ${avg} วัน`)}${qBars('ช่องว่างที่คาดการณ์ (จำนวนช่อง)', vacB)}${qBars('รอคิวตามฝ่าย', dv)}${qBars('ความครบถ้วนของข้อมูล', miss, 'รอข้อมูลก่อนจะยืนยันให้จอดวันนี้ไม่ได้')}</div>
+  const bucket = (days, ranges) => ranges.map(([a, b, l], i) => ({ l, v: i, n: days.filter(d => d >= a && d <= b).length }));
+  const ageB = bucket(wait.map(age), Q_AGE), vacB = bucket(vac.map(v => v.days), Q_VAC);
+  const zN = [{ l: 'ได้ทั้งสองสถานที่', v: 'any', n: wait.filter(e => e.zone === 'any').length, c: '#8A94A0' }, ...perm.map(z => ({ l: z.name, v: z.id, n: wait.filter(e => e.zone === z.id).length }))];
+  const kN = Object.entries(Q_KIND).map(([k, l]) => ({ l, v: k, n: wait.filter(e => e.kind === k).length }));
+  const dv = [...cnt(wait, e => e.division || '—').entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([l, n]) => ({ l, v: l, n }));
+  const miss = [{ l: 'ข้อมูลครบ', v: 'ok', n: wait.filter(e => !qMiss(e).length).length, c: 'var(--go)' }, { l: 'ขาดทะเบียนรถ', v: 'plate', n: wait.filter(e => !String(e.plate || '').trim()).length, c: 'var(--mark)' }, { l: 'ขาดรหัสพนักงาน', v: 'emp', n: wait.filter(e => !String(e.empId || '').trim()).length, c: 'var(--mark)' }];
+  const bal = perm.map(z => { const w = wait.filter(e => e.zone === z.id || e.zone === 'any').length, f = vac.filter(v => v.zone === z.id && v.days <= 30).length; return `<tr><td><b>${esc(z.name)}</b></td><td><button class="link" type="button" data-act="q-drill" data-t="zneed" data-v="${esc(z.id)}">${w} คน</button></td><td><button class="link" type="button" data-act="q-drill" data-t="zvac" data-v="${esc(z.id)}">${f} ช่อง</button></td><td>${f >= w ? '<span class="status st-free">เพียงพอ</span>' : `<span class="status st-soon">ขาดอีก ${w - f}</span>`}</td></tr>`; }).join('');
+  return `<div class="qgrid">${qBars('รอคิวตามสถานที่ที่ต้องการ', zN, '', 'zone')}${qBars('ประเภทคำขอ', kN, '', 'kind')}${qBars('ระยะเวลาที่รอคิวมาแล้ว', ageB, `เฉลี่ย ${avg} วัน`, 'age')}${qBars('ช่องว่างที่คาดการณ์ (จำนวนช่อง)', vacB, '', 'vac')}${qBars('รอคิวตามฝ่าย', dv, '', 'div')}${qBars('ความครบถ้วนของข้อมูล', miss, 'รอข้อมูลก่อนจะยืนยันให้จอดวันนี้ไม่ได้', 'miss')}</div>
+    ${S.qDrill ? qDrillHtml(S.qDrill, wait, vac) : '<p class="muted" style="margin:10px 2px 0;font-size:.88rem">กดที่แท่งกราฟหรือตัวเลขเพื่อดูรายชื่อ / ช่องว่างที่เกี่ยวข้อง</p>'}
     <div class="qgrid" style="margin-top:14px"><div class="card"><h3>ความต้องการเทียบช่องว่าง (30 วัน)</h3><div class="table-wrap"><table class="tbl"><thead><tr><th>สถานที่</th><th>คนรอ (รวมที่ได้ทั้งสองที่)</th><th>ช่องว่างภายใน 30 วัน</th><th></th></tr></thead><tbody>${bal || '<tr><td colspan="4" class="muted">ไม่มีสถานที่ช่องประจำ</td></tr>'}</tbody></table></div></div>
     <div class="card"><h3>รอนานที่สุด 5 อันดับ</h3><div class="table-wrap"><table class="tbl"><thead><tr><th>อันดับ</th><th>ชื่อ-นามสกุล</th><th>รอมาแล้ว</th><th>ต้องการ</th></tr></thead><tbody>${oldest.map(e => `<tr><td>${qRank(e)}</td><td><b>${esc(e.name)}</b>${e.level === 'exec' ? ' <span class="status st-vip">ผู้บริหาร</span>' : ''}</td><td class="nw">${age(e)} วัน</td><td>${esc(qWant(e))}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">ไม่มีคนรอคิว</td></tr>'}</tbody></table></div><p class="muted" style="margin-top:8px;font-size:.85rem">จองช่องแล้ว ${res.length} คน · ช่องจะว่างภายใน ${nd} วัน ${vac.filter(v => v.days <= nd).length} ช่อง</p></div></div>`;
 }
@@ -2391,7 +2413,10 @@ async function act(b) {
     case 'ct-csv': return exportCountCsv();
     case 'ct-xlsx': return exportCountXlsx();
     case 'q-open': S.tab = 'data'; S.dtab = 'queue'; saveUi(); renderAll(); return window.scrollTo({ top: 0 });
-    case 'q-view': S.qView = id === 'dash' ? 'dash' : 'list'; return renderData();
+    case 'q-drill': { const t = b.dataset.t, v = b.dataset.v; S.qDrill = S.qDrill && S.qDrill.t === t && String(S.qDrill.v) === v ? null : { t, v }; renderData(); if (S.qDrill) { const el = $('qDrill'); if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } return; }
+    case 'q-drill-x': S.qDrill = null; return renderData();
+    case 'q-card': { const f = b.dataset.f; if (f === 'vac') { S.qView = 'list'; S.qDrill = null; return renderData(); } S.qView = 'list'; $('dStatus').value = f; $('dQ').value = ''; $('dZone').value = ''; renderData(); const tb = $('dTable'); if (tb) tb.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
+    case 'q-view': S.qView = id === 'dash' ? 'dash' : 'list'; S.qDrill = null; return renderData();
     case 'q-add': return editQueue();
     case 'q-edit': return editQueue(id);
     case 'q-up': case 'q-down': { const w = qWait(), i = w.findIndex(x => x.id === id); if (i < 0) return; return qMoveTo(id, a === 'q-up' ? i - 1 : i + 1); }

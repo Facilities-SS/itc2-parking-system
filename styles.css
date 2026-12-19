@@ -1036,3 +1036,9 @@ body{background:
 .nf-soon{background:var(--mark-soft);border-color:var(--mark)}
 .nf-end{background:var(--stop-soft);border-color:var(--stop)}
 .nf-i span{font-size:.9rem}
+
+button.rcard{font:inherit;text-align:left;cursor:pointer}
+.qbar-b{width:100%;background:none;border:0;border-radius:8px;padding:4px 6px;margin:3px -6px;font:inherit;color:inherit;cursor:pointer;text-align:left}
+.qbar-b:hover:not(:disabled){background:var(--paper2)}
+.qbar-b.on{background:var(--sign-soft);outline:1px solid var(--sign)}
+.qbar-b:disabled{cursor:default;opacity:.6}
