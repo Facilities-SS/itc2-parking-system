@@ -86,7 +86,7 @@ function slotsText(slots) {
 
 /* ================= สถานะ ================= */
 let docs = new Map();                 // id -> เอกสารดิบ (แหล่งข้อมูลจริง)
-let db = { zones: [], permanent: [], temp: [], trash: [], checks: [], reg: [], queue: [] };
+let db = { zones: [], permanent: [], temp: [], trash: [], checks: [], reg: [], queue: [], counts: [] };
 let user = null, isAdmin = false, isGuard = false, access = { members: [], admins: [OWNER], guards: [], disabled: [], names: {} };
 let perms = { member: {}, guard: {} };   // ตารางสิทธิ์ตามบทบาท (config/perms) ค่าที่ไม่ได้ตั้ง ใช้ค่าเริ่มต้นใน FEATURES
 /* บัญชีผู้ใช้: ล็อกอินด้วยชื่อผู้ใช้ + รหัสผ่าน (Firebase Email/Password) ผู้ดูแลสร้างบัญชีให้ใน Firebase Console
@@ -108,6 +108,7 @@ const FEATURES = [
   { g: 'การจองและตรวจเช็ค', k: 'temp.add', t: 'เพิ่มรถชั่วคราว / จองที่จอด', m: 1, gd: 1, gOK: 1 },
   { g: 'การจองและตรวจเช็ค', k: 'temp.editAny', t: 'แก้ไข/ยกเลิก/ลบรถชั่วคราวของคนอื่น', m: 1, gd: 0, gOK: 0 },
   { g: 'การจองและตรวจเช็ค', k: 'check.do', t: 'บันทึกผลตรวจเช็คช่องจอด', m: 1, gd: 1, gOK: 1 },
+  { g: 'การจองและตรวจเช็ค', k: 'count.do', t: 'บันทึกจำนวนรถลาน Loft (เช้า/บ่าย)', m: 1, gd: 1, gOK: 1 },
   { g: 'ที่จอดระยะยาว', k: 'perm.manage', t: 'เพิ่ม/แก้ไข/คืนช่อง/กำหนดย้ายช่อง', m: 1, gd: 0, gOK: 0 },
   { g: 'ที่จอดระยะยาว', k: 'perm.moves', t: 'ดูสรุปการย้ายช่อง', m: 1, gd: 0, gOK: 0 },
   { g: 'ข้อมูล', k: 'reg.manage', t: 'แก้ไข/ลบทะเบียนรถ', m: 1, gd: 0, gOK: 0 },
@@ -125,7 +126,7 @@ function can(k) {
 /* การกระทำ (data-act) ที่ต้องมีสิทธิ์ตามตาราง */
 const ACT_NEED = { 'edit-perm': 'perm.manage', 'del-perm': 'perm.manage', 'toggle-perm': 'perm.manage', 'perm-here': 'perm.manage', 'reg-edit': 'reg.manage', 'reg-del': 'reg.manage',
   'import': 'data.import', 'export-data': 'data.export', 'export-sum': 'data.export', 'rate-xlsx': 'data.export', 'per-xlsx': 'data.export', 'backup': 'backup.download', 'restore-trash': 'trash.restore',
-  'export-moves': 'data.export', 'new-temp': 'temp.add', 'book-here': 'temp.add', 'ck-set': 'check.do', 'ck-clear': 'check.do' };
+  'export-moves': 'data.export', 'new-temp': 'temp.add', 'book-here': 'temp.add', 'ck-set': 'check.do', 'ck-clear': 'check.do', 'ct-save': 'count.do', 'ct-edit': 'count.do', 'ct-csv': 'data.export', 'ct-xlsx': 'data.export' };
 function roleOf(em) { em = String(em || '').toLowerCase(); if (em !== OWNER && access.disabled.includes(em)) return ''; return access.admins.includes(em) ? 'admin' : access.members.includes(em) ? 'member' : access.guards.includes(em) ? 'guard' : ''; }
 function applyRole() { const r = roleOf(user && user.email); isAdmin = r === 'admin'; isGuard = r === 'guard'; document.body.classList.toggle('as-guard', isGuard); return r; }
 const GUARD_TABS = ['map', 'today', 'chk', 'set'];
@@ -223,7 +224,7 @@ function dayStatus(t, d) {
 
 /* ================= สร้าง db จากเอกสาร ================= */
 function rebuild() {
-  const d = { zones: [], permanent: [], temp: [], trash: [], checks: [], reg: [], queue: [] };
+  const d = { zones: [], permanent: [], temp: [], trash: [], checks: [], reg: [], queue: [], counts: [] };
   docs.forEach((o, id) => {
     const { docKind, ...rec } = JSON.parse(JSON.stringify(o)); if (!rec.id) rec.id = id;
     if (docKind === 'zone') d.zones.push(rec); else if (docKind === 'perm') d.permanent.push(rec);
@@ -231,6 +232,7 @@ function rebuild() {
     else if (docKind === 'check') d.checks.push(rec);
     else if (docKind === 'reg') d.reg.push(rec);
     else if (docKind === 'queue') d.queue.push(rec);
+    else if (docKind === 'count') d.counts.push(rec);
   });
   d.zones.sort((a, b) => (a.ord ?? 1e9) - (b.ord ?? 1e9) || String(a.name).localeCompare(b.name));
   d.zones.forEach(z => {
@@ -247,7 +249,7 @@ function rebuild() {
   d.temp.forEach(t => { if (t.slot == null) t.slot = ''; const z = d.zones.find(x => x.id === t.zone); if (z && z.free) t.slot = ''; t.from = t.from || '00:00'; t.to = t.to || '23:59'; });
   db = d;
   if (!db.zones.some(z => z.id === S.zone)) S.zone = db.zones[0] ? db.zones[0].id : null;
-  if (!db.zones.some(z => z.id === S.cZone && !z.free)) { const c = db.zones.find(z => !z.free); S.cZone = c ? c.id : null; }
+  if (S.cZone !== LOFT_OPT && !db.zones.some(z => z.id === S.cZone && !z.free)) { const c = db.zones.find(z => !z.free); S.cZone = c ? c.id : null; }
   purgeOldTrash(); autoPlan(); queuePlan();
   scheduleRender();
 }
@@ -488,7 +490,7 @@ let rq = 0;
 function scheduleRender() { if (rq) return; rq = requestAnimationFrame(() => { rq = 0; renderAll(); }); }
 function renderAll() {
   if (!user) return;
-  renderNav(); renderQBanner();
+  renderNav(); renderQBanner(); renderNotifs();
   if (S.tab === 'map') renderMap();
   if (S.tab === 'today') renderToday();
   if (S.tab === 'chk') renderCheck();
@@ -1184,9 +1186,12 @@ const ckDoc = () => ckDocOf(S.cZone, S.cDate, S.cShift);
 const ckEditable = () => can('check.do') && !isFutureShift(S.cDate, S.cShift) && (isAdmin || S.cDate >= addDays(today(), -1));   // ยังไม่ถึงกะแก้ไม่ได้ / แก้ย้อนหลังได้ 1 วัน ผู้ดูแลแก้ได้ทุกวัน
 function sortSlots(list) { return list.slice().sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true })); }
 function renderCheck() {
-  const zs = db.zones.filter(z => !z.free);
-  if (!zs.some(z => z.id === S.cZone)) S.cZone = zs[0] ? zs[0].id : null;
-  $('cZone').innerHTML = zs.map(z => `<option value="${esc(z.id)}">${esc(z.name)}</option>`).join(''); $('cZone').value = S.cZone || '';
+  const zs = db.zones.filter(z => !z.free), isL = S.cZone === LOFT_OPT;
+  if (!isL && !zs.some(z => z.id === S.cZone)) S.cZone = zs[0] ? zs[0].id : null;
+  const lz = loftZone();
+  $('cZone').innerHTML = zs.map(z => `<option value="${esc(z.id)}">${esc(z.name)}</option>`).join('') + `<option value="${LOFT_OPT}">${esc(lz.name)}</option>`; $('cZone').value = S.cZone || '';
+  $('chkMain').hidden = isL; $('loftBody').hidden = !isL; $('cDate').hidden = isL; $('cShift').hidden = isL;
+  if (isL) { $('cLead').textContent = 'ลาน Loft: บันทึกเฉพาะจำนวนรถที่เข้าจอด (ไม่ตรวจรายช่อง)'; return renderLoft(); }
   if (!S.cShift) { const c = curShift(); S.cDate = c.date; S.cShift = c.sh; }
   $('cDate').value = S.cDate; $('cDate').max = today(); $('cShift').value = S.cShift;
   const z = getZone(S.cZone);
@@ -1715,7 +1720,7 @@ function exportRateXlsx() {
 /* ---------- ข้อมูล ---------- */
 function renderData() {
   const qb = document.querySelector('[data-dtab="queue"]'); if (qb) qb.hidden = !isAdmin; if (S.dtab === 'queue' && !isAdmin) S.dtab = 'perm';
-  $('qFore').hidden = true;
+  $('qFore').hidden = true; $('dTable').parentElement.hidden = false;
   document.querySelectorAll('[data-dtab]').forEach(b => b.setAttribute('aria-selected', b.dataset.dtab === S.dtab));
   if (S.dtab === 'reg') return renderReg();
   if (S.dtab === 'queue') return renderQueue();
@@ -1805,15 +1810,21 @@ function renderQueue() {
     + card(wait.filter(e => e.level === 'exec').length, 'คน', 'ผู้บริหารในคิว', 'ลำดับตั้งเองโดยผู้ดูแล', '★', 'c-soon')
     + card(soon.length, 'ช่อง', `ว่างภายใน ${nd} วัน`, `ว่างแล้ววันนี้ ${now0.length} ช่อง`, '⏱', 'c-ok')
     + card(res.length, 'คน', 'จองช่องแล้ว', 'รอถึงวันเริ่มใช้ช่อง', '✓', 'c-all');
-  const fa = vac.filter(v => v.days <= 120), fv = S.qAll ? fa.slice(0, 80) : fa.slice(0, 8);
+  const view = S.qView === 'dash' ? 'dash' : 'list';
+  $('dTable').parentElement.hidden = view === 'dash';
   $('qFore').hidden = false;
-  $('qFore').innerHTML = `<div class="card"><div class="per-th"><h3>ช่องว่างที่คาดการณ์</h3><div class="row-gap"><span class="muted">แจ้งเตือนล่วงหน้า</span><div class="seg">${[7, 14, 30].map(n => `<button type="button" data-act="q-notify" data-id="${n}" aria-selected="${n === nd}">${n} วัน</button>`).join('')}</div></div></div>
-    <p class="muted" style="margin:0 0 10px;font-size:.88rem">คิดจากช่องที่ยังไม่มีผู้ใช้ วันสุดท้ายที่ใช้ช่อง และวันที่กำหนดย้ายช่อง ระบบแนะนำคนแรกในคิวที่ตรงกับสถานที่นั้น (แถวสีเหลืองคือช่องที่อยู่ในช่วงแจ้งเตือน)</p>
-    <div class="table-wrap"><table class="tbl"><thead><tr><th>ช่อง</th><th>ว่างเมื่อ</th><th>สาเหตุ</th><th>คิวที่แนะนำ</th><th></th></tr></thead><tbody>` +
-    (fv.map(v => { const c = qCands(v), c0 = c[0]; return `<tr class="${v.days <= nd ? 'q-soon' : ''}"><td class="nw"><b>${esc(zoneName(v.zone))}</b> ช่อง <b>${esc(v.slot)}</b></td>
-      <td class="nw">${v.days === 0 ? '<span class="status st-free">ว่างแล้ว</span>' : `<span class="status ${v.days <= nd ? 'st-today' : 'st-expired'}">อีก ${v.days} วัน</span><div class="sub">${fmtDate(v.date)}</div>`}</td><td class="sub">${esc(v.why)}</td>
+  if (view === 'dash') { $('qFore').innerHTML = qToggle(view) + qDashHtml(vac); $('dCount').textContent = `รอคิว ${wait.length} คน`; return; }
+  const nowV = vac.filter(v => v.days === 0), futV = vac.filter(v => v.days > 0 && v.days <= 180);
+  const nowRows = perm.map(z => { const l = nowV.filter(v => v.zone === z.id); if (!l.length) return ''; const c = qCands({ zone: z.id }), c0 = c[0];
+    return `<tr class="q-soon"><td class="nw"><b>${esc(z.name)}</b></td><td class="nw"><span class="status st-free">ว่างแล้ว ${l.length} ช่อง</span></td><td><div class="q-chips">${l.map(v => c0 ? `<button type="button" class="q-chip" data-act="q-confirm" data-id="${esc(v.zone)}|${esc(v.slot)}" title="ยืนยันให้จอดช่อง ${esc(v.slot)}">${esc(v.slot)}</button>` : `<span class="q-chip off">${esc(v.slot)}</span>`).join('')}</div></td>
+      <td>${c0 ? `คิวที่ ${qRank(c0)} <b>${esc(c0.name)}</b>${c0.level === 'exec' ? ' <span class="status st-vip">ผู้บริหาร</span>' : ''}<div class="sub">${Q_KIND[c0.kind]}${qMiss(c0).length ? ' · ยังขาด' + qMiss(c0).join('/') : ''}${c.length > 1 ? ` · ตรงกัน ${c.length} คน` : ''}</div>` : '<span class="muted">ไม่มีคนรอคิวที่ตรงกับสถานที่นี้</span>'}</td><td class="keep sub">${c0 ? 'กดเลขช่องเพื่อยืนยัน' : ''}</td></tr>`; }).join('');
+  const futRows = futV.map(v => { const c = qCands(v), c0 = c[0]; return `<tr class="${v.days <= nd ? 'q-soon' : ''}"><td class="nw"><b>${esc(zoneName(v.zone))}</b> ช่อง <b>${esc(v.slot)}</b></td>
+      <td class="nw"><span class="status ${v.days <= nd ? 'st-today' : 'st-expired'}">อีก ${v.days} วัน</span><div class="sub">${fmtDate(v.date)}</div></td><td class="sub">${esc(v.why)}</td>
       <td>${c0 ? `คิวที่ ${qRank(c0)} <b>${esc(c0.name)}</b>${c0.level === 'exec' ? ' <span class="status st-vip">ผู้บริหาร</span>' : ''}<div class="sub">${Q_KIND[c0.kind]}${qMiss(c0).length ? ' · ยังขาด' + qMiss(c0).join('/') : ''}${c.length > 1 ? ` · ตรงกัน ${c.length} คน` : ''}</div>` : '<span class="muted">ไม่มีคนรอคิวที่ตรงกับสถานที่นี้</span>'}</td>
-      <td class="keep nw">${c0 ? `<button class="btn pri sm" type="button" data-act="q-confirm" data-id="${esc(v.zone)}|${esc(v.slot)}">ยืนยันให้จอด</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted" style="text-align:center;padding:22px">ยังไม่มีช่องที่คาดว่าจะว่างใน 120 วัน</td></tr>') + '</tbody></table></div>' + (fa.length > 8 ? `<div style="margin-top:10px"><button class="btn ghost sm" type="button" data-act="q-more">${S.qAll ? 'แสดงเฉพาะ 8 ช่องแรก' : 'แสดงทั้งหมด (' + fa.length + ' ช่อง)'}</button></div>` : '') + '</div>';
+      <td class="keep nw">${c0 ? `<button class="btn pri sm" type="button" data-act="q-confirm" data-id="${esc(v.zone)}|${esc(v.slot)}">ยืนยันให้จอด</button>` : ''}</td></tr>`; }).join('');
+  $('qFore').innerHTML = qToggle(view) + `<div class="card"><div class="per-th"><h3>ช่องว่างที่คาดการณ์ <small class="muted" style="font-weight:500">ว่างแล้ว ${nowV.length} · ภายใน 180 วัน ${futV.length} ช่อง</small></h3><div class="row-gap"><span class="muted">แจ้งเตือนล่วงหน้า</span><div class="seg">${[7, 14, 30].map(n => `<button type="button" data-act="q-notify" data-id="${n}" aria-selected="${n === nd}">${n} วัน</button>`).join('')}</div></div></div>
+    <p class="muted" style="margin:0 0 10px;font-size:.88rem">คิดจากช่องที่ยังไม่มีผู้ใช้ วันสุดท้ายที่ใช้ช่อง และวันที่กำหนดย้ายช่อง ระบบแนะนำคนแรกในคิวที่ตรงกับสถานที่นั้น (แถวสีเหลืองคือช่องที่ว่างแล้วหรืออยู่ในช่วงแจ้งเตือน)</p>
+    <div class="table-wrap q-scroll"><table class="tbl"><thead><tr><th>ช่อง</th><th>ว่างเมื่อ</th><th>สาเหตุ / เลขช่อง</th><th>คิวที่แนะนำ</th><th></th></tr></thead><tbody>${nowRows}${futRows || (nowRows ? '' : '<tr><td colspan="5" class="muted" style="text-align:center;padding:22px">ยังไม่มีช่องที่คาดว่าจะว่าง</td></tr>')}</tbody></table></div></div>`;
   const rows = [...wait, ...res].filter(e => (!fz || e.zone === 'any' || e.zone === fz) && (!f || (f === 'wait' ? !e.assign : f === 'res' ? !!e.assign : e.level === 'exec')) && (!q || [e.name, e.empId, e.plate, e.dept, e.division, e.note].join(' ').toLowerCase().includes(q)));
   $('dCount').textContent = `${rows.length} รายการ`;
   $('dTable').innerHTML = `<thead><tr><th>อันดับ</th><th>ชื่อ-นามสกุล</th><th>รหัส</th><th>ทะเบียน</th><th>แผนก / ฝ่าย</th><th>ต้องการ</th><th>สถานะ</th><th></th></tr></thead><tbody>` +
@@ -1824,6 +1835,27 @@ function renderQueue() {
       <td class="keep nw">${e.assign ? `<span class="status st-upcoming">จองช่องแล้ว</span><div class="sub">${esc(zoneName(e.assign.zone))} ช่อง ${esc(e.assign.slot)}<br>ตั้งแต่ ${fmtDate(e.assign.date)}${qMiss(e).length ? '<br><b style="color:#B4471A">ยังขาด' + qMiss(e).join('/') + '</b>' : ''}</div>` : `<span class="status st-today">รอคิว</span><div class="sub">เข้าคิว ${fmtTs(e.createdAt)}</div>`}</td>
       <td class="keep nw"><button class="link" type="button" data-act="q-edit" data-id="${esc(e.id)}">แก้ไข</button>${e.assign ? `<button class="link danger" type="button" data-act="q-unreserve" data-id="${esc(e.id)}">ยกเลิกการจอง</button>` : ''}</td></tr>`; }).join('')
       || '<tr><td colspan="8" class="muted" style="text-align:center;padding:28px">ยังไม่มีคนรอคิว กด "+ เพิ่มเข้าคิว"</td></tr>') + '</tbody>';
+}
+const qToggle = v => `<div class="per-th" style="margin-bottom:10px"><div class="seg" role="tablist">${[['list', 'รายการและช่องว่าง'], ['dash', 'Dashboard']].map(([k, t]) => `<button type="button" role="tab" data-act="q-view" data-id="${k}" aria-selected="${v === k}">${t}</button>`).join('')}</div></div>`;
+function qBars(title, items, note) {
+  const mx = Math.max(1, ...items.map(i => i.n));
+  return `<div class="card"><h3>${title}</h3>${items.some(i => i.n) ? items.map(i => `<div class="qbar"><span class="qb-l">${esc(i.l)}</span><span class="qb-t"><i style="width:${Math.round(i.n / mx * 100)}%${i.c ? ';background:' + i.c : ''}"></i></span><b>${i.n}</b></div>`).join('') : '<p class="muted">ยังไม่มีข้อมูล</p>'}${note ? `<p class="muted" style="font-size:.85rem;margin-top:8px">${note}</p>` : ''}</div>`;
+}
+function qDashHtml(vac) {
+  const wait = qWait(), res = db.queue.filter(e => e.assign), now = Date.now(), perm = permZones(), nd = qNotify();
+  const age = e => Math.max(0, Math.floor((now - (e.createdAt || now)) / 864e5)), cnt = (l, f) => { const m = new Map(); l.forEach(e => { const k = f(e); m.set(k, (m.get(k) || 0) + 1); }); return m; };
+  const avg = wait.length ? Math.round(wait.reduce((a, e) => a + age(e), 0) / wait.length) : 0, oldest = wait.slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).slice(0, 5);
+  const bucket = (days, ranges) => ranges.map(([a, b, l]) => ({ l, n: days.filter(d => d >= a && d <= b).length }));
+  const ageB = bucket(wait.map(age), [[0, 6, 'ไม่ถึง 7 วัน'], [7, 29, '7–29 วัน'], [30, 89, '30–89 วัน'], [90, 1e9, '90 วันขึ้นไป']]);
+  const vacB = bucket(vac.map(v => v.days), [[0, 0, 'ว่างแล้ว'], [1, 7, 'ใน 7 วัน'], [8, 14, '8–14 วัน'], [15, 30, '15–30 วัน'], [31, 60, '31–60 วัน'], [61, 180, '61–180 วัน']]);
+  const zN = [{ l: 'ได้ทั้งสองสถานที่', n: wait.filter(e => e.zone === 'any').length, c: '#8A94A0' }, ...perm.map(z => ({ l: z.name, n: wait.filter(e => e.zone === z.id).length }))];
+  const kN = Object.entries(Q_KIND).map(([k, l]) => ({ l, n: wait.filter(e => e.kind === k).length }));
+  const dv = [...cnt(wait, e => e.division || '—').entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([l, n]) => ({ l, n }));
+  const miss = [{ l: 'ข้อมูลครบ', n: wait.filter(e => !qMiss(e).length).length, c: 'var(--go)' }, { l: 'ขาดทะเบียนรถ', n: wait.filter(e => !String(e.plate || '').trim()).length, c: 'var(--mark)' }, { l: 'ขาดรหัสพนักงาน', n: wait.filter(e => !String(e.empId || '').trim()).length, c: 'var(--mark)' }];
+  const bal = perm.map(z => { const w = wait.filter(e => e.zone === z.id || e.zone === 'any').length, f = vac.filter(v => v.zone === z.id && v.days <= 30).length; return `<tr><td><b>${esc(z.name)}</b></td><td>${w} คน</td><td>${f} ช่อง</td><td>${f >= w ? '<span class="status st-free">เพียงพอ</span>' : `<span class="status st-soon">ขาดอีก ${w - f}</span>`}</td></tr>`; }).join('');
+  return `<div class="qgrid">${qBars('รอคิวตามสถานที่ที่ต้องการ', zN)}${qBars('ประเภทคำขอ', kN)}${qBars('ระยะเวลาที่รอคิวมาแล้ว', ageB, `เฉลี่ย ${avg} วัน`)}${qBars('ช่องว่างที่คาดการณ์ (จำนวนช่อง)', vacB)}${qBars('รอคิวตามฝ่าย', dv)}${qBars('ความครบถ้วนของข้อมูล', miss, 'รอข้อมูลก่อนจะยืนยันให้จอดวันนี้ไม่ได้')}</div>
+    <div class="qgrid" style="margin-top:14px"><div class="card"><h3>ความต้องการเทียบช่องว่าง (30 วัน)</h3><div class="table-wrap"><table class="tbl"><thead><tr><th>สถานที่</th><th>คนรอ (รวมที่ได้ทั้งสองที่)</th><th>ช่องว่างภายใน 30 วัน</th><th></th></tr></thead><tbody>${bal || '<tr><td colspan="4" class="muted">ไม่มีสถานที่ช่องประจำ</td></tr>'}</tbody></table></div></div>
+    <div class="card"><h3>รอนานที่สุด 5 อันดับ</h3><div class="table-wrap"><table class="tbl"><thead><tr><th>อันดับ</th><th>ชื่อ-นามสกุล</th><th>รอมาแล้ว</th><th>ต้องการ</th></tr></thead><tbody>${oldest.map(e => `<tr><td>${qRank(e)}</td><td><b>${esc(e.name)}</b>${e.level === 'exec' ? ' <span class="status st-vip">ผู้บริหาร</span>' : ''}</td><td class="nw">${age(e)} วัน</td><td>${esc(qWant(e))}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">ไม่มีคนรอคิว</td></tr>'}</tbody></table></div><p class="muted" style="margin-top:8px;font-size:.85rem">จองช่องแล้ว ${res.length} คน · ช่องจะว่างภายใน ${nd} วัน ${vac.filter(v => v.days <= nd).length} ช่อง</p></div></div>`;
 }
 async function qSaveOrder(order, force) {   // order = รายชื่อที่รอคิวตามลำดับใหม่ เขียนเฉพาะรายการที่ลำดับเปลี่ยน
   const ops = []; order.forEach((x, i) => { if (x.ord !== i + 1 || (force && force.id === x.id)) ops.push({ kind: 'queue', rec: { ...x, ord: i + 1 } }); });
@@ -1931,6 +1963,127 @@ function queuePlan() {   // ถึงวันที่จองไว้: ล�
       } catch (x) { toast(`จัดช่องให้ ${e.name} ตามกำหนดไม่สำเร็จ: ${x && x.message ? x.message : 'ลองใหม่'}`); }
     }, 0);
   });
+}
+/* ================= นับรถลาน Loft (เช้า / บ่าย จันทร์–เสาร์) =================
+   บันทึกจำนวนรถที่เข้ามาจอดต่อวันต่อช่วง เก็บเป็นเอกสาร docKind 'count' (id = ct_<ลาน>_<วัน>_<ช่วง>) ใส่ซ้ำช่วงเดิมจะเป็นการแก้ไขค่าเดิม */
+const CT_SH = { am: 'เช้า', pm: 'บ่าย' };
+const LOFT_OPT = '__loft';
+const loftZone = () => db.zones.find(z => /loft/i.test(String(z.name))) || { id: 'loft', name: 'Loft' };   // ไม่พบสถานที่ชื่อ Loft ก็ยังบันทึกได้ (ใช้รหัส loft)
+const isSun = d => dow(d) === 0;
+const DOW_TH = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+const ctMap = (zid, from, to) => { const m = new Map(); db.counts.filter(c => (!zid || c.zone === zid) && c.date >= from && c.date <= to).forEach(c => { if (!m.has(c.date)) m.set(c.date, {}); m.get(c.date)[c.shift] = c; }); return m; };
+function ctRows(R) {
+  const z = loftZone(), td = today(), from = addDays(td, 1 - R), m = ctMap(z && z.id, from, td), rows = [];
+  for (let d = from; d <= td; d = addDays(d, 1)) { if (isSun(d)) continue; const r = m.get(d) || {}, am = r.am ? +r.am.n : null, pm = r.pm ? +r.pm.n : null; rows.push({ d, am, pm, tot: (am || 0) + (pm || 0), rec: r, by: [r.am, r.pm].filter(Boolean).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(x => x.updatedBy || x.createdBy || '')[0] || '' }); }
+  return rows;
+}
+function ctSvgDaily(rows) {   // กราฟแท่งซ้อน เช้า + บ่าย (มากกว่า 100 วันรวมเป็นรายสัปดาห์)
+  let pts = rows.map(r => ({ l: r.d.slice(8, 10) + '/' + r.d.slice(5, 7), am: r.am || 0, pm: r.pm || 0, t: `${fmtDate(r.d)} เช้า ${r.am ?? '-'} · บ่าย ${r.pm ?? '-'}` }));
+  if (rows.length > 100) { pts = []; for (let i = 0; i < rows.length; i += 6) { const g = rows.slice(i, i + 6); pts.push({ l: g[0].d.slice(8, 10) + '/' + g[0].d.slice(5, 7), am: g.reduce((a, r) => a + (r.am || 0), 0), pm: g.reduce((a, r) => a + (r.pm || 0), 0), t: `สัปดาห์ ${fmtDate(g[0].d)} รวม` }); } }
+  const W = 920, H = 250, L = 40, B = 34, T = 12, Rr = 8, n = Math.max(1, pts.length), mx = Math.max(10, ...pts.map(p => p.am + p.pm)), top = Math.ceil(mx / 8) * 8, pw = (W - L - Rr) / n, bw = Math.max(3, Math.min(34, pw * .68)), y = v => H - B - (H - B - T) * v / top, every = Math.ceil(n / 16);
+  const grid = [0, .25, .5, .75, 1].map(f => { const v = Math.round(top * f), yy = y(v); return `<line x1="${L}" x2="${W - Rr}" y1="${yy}" y2="${yy}" style="stroke:var(--line)"/><text x="${L - 6}" y="${yy + 4}" text-anchor="end" font-size="11" style="fill:var(--muted)">${v}</text>`; }).join('');
+  const bars = pts.map((p, i) => { const x = L + pw * i + (pw - bw) / 2, h1 = (H - B - T) * p.am / top, h2 = (H - B - T) * p.pm / top; return `<g><title>${esc(p.t)}</title><rect x="${x.toFixed(1)}" y="${(H - B - h1).toFixed(1)}" width="${bw.toFixed(1)}" height="${h1.toFixed(1)}" style="fill:var(--sign)"/><rect x="${x.toFixed(1)}" y="${(H - B - h1 - h2).toFixed(1)}" width="${bw.toFixed(1)}" height="${h2.toFixed(1)}" style="fill:var(--mark)"/></g>${i % every === 0 ? `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 14}" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">${p.l}</text>` : ''}`; }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="กราฟจำนวนรถที่เข้าจอดลาน Loft แยกเช้าและบ่าย" style="width:100%;height:auto;display:block">${grid}${bars}</svg>`;
+}
+function ctSvgDow(rows) {   // ค่าเฉลี่ยตามวันในสัปดาห์ จ.–ส.
+  const W = 460, H = 220, L = 34, B = 30, T = 12, avg = (d, k) => { const v = rows.filter(r => dow(r.d) === d && r[k] != null).map(r => r[k]); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; };
+  const data = [1, 2, 3, 4, 5, 6].map(d => ({ l: DOW_TH[d], am: avg(d, 'am'), pm: avg(d, 'pm') })), mx = Math.max(5, ...data.flatMap(x => [x.am, x.pm])), top = Math.ceil(mx / 5) * 5, pw = (W - L - 6) / 6, bw = Math.min(26, pw * .34), y = v => H - B - (H - B - T) * v / top;
+  const grid = [0, .5, 1].map(f => { const v = Math.round(top * f), yy = y(v); return `<line x1="${L}" x2="${W - 6}" y1="${yy}" y2="${yy}" style="stroke:var(--line)"/><text x="${L - 6}" y="${yy + 4}" text-anchor="end" font-size="11" style="fill:var(--muted)">${v}</text>`; }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="ค่าเฉลี่ยจำนวนรถตามวัน" style="width:100%;height:auto;display:block">${grid}${data.map((x, i) => { const cx = L + pw * i + pw / 2; return `<title>${x.l}</title><rect x="${(cx - bw - 1).toFixed(1)}" y="${y(x.am).toFixed(1)}" width="${bw.toFixed(1)}" height="${(H - B - y(x.am)).toFixed(1)}" style="fill:var(--sign)"><title>${x.l} เช้า เฉลี่ย ${x.am.toFixed(1)}</title></rect><rect x="${(cx + 1).toFixed(1)}" y="${y(x.pm).toFixed(1)}" width="${bw.toFixed(1)}" height="${(H - B - y(x.pm)).toFixed(1)}" style="fill:var(--mark)"><title>${x.l} บ่าย เฉลี่ย ${x.pm.toFixed(1)}</title></rect><text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="12" style="fill:var(--ink)">${x.l}</text>`; }).join('')}</svg>`;
+}
+function renderLoft() {
+  const box = $('loftBody'); if (!box || S.cZone !== LOFT_OPT) return;
+  const ae = document.activeElement; if (ae && /^(INPUT|TEXTAREA)$/.test(ae.tagName) && ae.closest('#ctForm')) return;   // กำลังกรอกอยู่ ไม่รีเฟรชทับ
+  const z = loftZone(), R = S.ctRange || 30, td = today(), rows = ctRows(R), canDo = can('count.do');
+  const ds = S.ctDate && S.ctDate <= td && !isSun(S.ctDate) ? S.ctDate : (isSun(td) ? addDays(td, -1) : td), sh = S.ctShift || (nowHM() < '12:00' ? 'am' : 'pm');
+  const cur = (ctMap(z && z.id, ds, ds).get(ds) || {})[sh];
+  const tAm = rows.reduce((a, r) => a + (r.am || 0), 0), tPm = rows.reduce((a, r) => a + (r.pm || 0), 0), recd = rows.filter(r => r.am != null || r.pm != null), nAm = rows.filter(r => r.am != null).length, nPm = rows.filter(r => r.pm != null).length;
+  const best = rows.slice().sort((a, b) => b.tot - a.tot)[0], missing = rows.filter(r => r.d < td && r.am == null && r.pm == null).length;
+  const card = (num, unit, title, sub, ico, cls) => `<div class="rcard ${cls}" style="cursor:default"><span class="rc-t">${title}</span><span class="rc-i">${ico}</span><b class="rc-n">${num}<small> ${unit}</small></b><span class="rc-s">${sub}</span></div>`;
+  const myBy = (() => { try { return localStorage.getItem('ct_by') || ''; } catch (e) { return ''; } })();
+  const minD = isGuard ? addDays(td, -1) : addDays(td, -120);
+  box.innerHTML = `<div class="rcards">${card(tAm + tPm, 'คัน', `รถเข้าจอดรวม ${R} วัน`, `เช้า ${tAm} · บ่าย ${tPm}`, '🚗', 'c-all')
+      + card(nAm ? (tAm / nAm).toFixed(1) : '-', 'คัน/วัน', 'เฉลี่ยช่วงเช้า', `จาก ${nAm} วันที่บันทึก`, '☀', 'c-soon')
+      + card(nPm ? (tPm / nPm).toFixed(1) : '-', 'คัน/วัน', 'เฉลี่ยช่วงบ่าย', `จาก ${nPm} วันที่บันทึก`, '◐', 'c-ok')
+      + card(best && best.tot ? best.tot : '-', 'คัน', 'วันที่มากที่สุด', best && best.tot ? fmtDate(best.d) : 'ยังไม่มีข้อมูล', '▲', 'c-all')}</div>
+    ${canDo ? `<div class="card" id="ctForm" style="margin-bottom:14px"><h3>บันทึกจำนวนรถ ${z ? esc(z.name) : 'Loft'}</h3>
+      <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+        <label class="f"><span>วันที่ <small class="muted">(จันทร์–เสาร์)</small></span><input id="ctDate" type="date" min="${minD}" max="${td}" value="${ds}"></label>
+        <label class="f"><span>ช่วง</span><select id="ctShift"><option value="am"${sh === 'am' ? ' selected' : ''}>เช้า</option><option value="pm"${sh === 'pm' ? ' selected' : ''}>บ่าย</option></select></label>
+        <label class="f"><span>จำนวนรถที่เข้าจอด (คัน)</span><input id="ctN" type="number" inputmode="numeric" min="0" max="500" step="1" value="${cur ? esc(cur.n) : ''}" placeholder="เช่น 42"></label>
+        ${isGuard ? `<label class="f"><span>ชื่อผู้บันทึก</span><input id="ctBy" maxlength="40" value="${esc(myBy)}" placeholder="ชื่อ-สกุล รปภ."></label>` : ''}
+        <label class="f"><span>หมายเหตุ <small class="muted">(ไม่ใส่ก็ได้)</small></span><input id="ctNote" maxlength="100" value="${esc(cur && cur.note || '')}"></label>
+      </div>
+      <div class="row-gap" style="margin-top:12px"><button class="btn pri" type="button" data-act="ct-save">${cur ? 'บันทึกการแก้ไข' : 'บันทึก'}</button>${cur ? `<span class="muted">มีข้อมูลช่วงนี้อยู่แล้ว (${esc(cur.n)} คัน) การบันทึกจะแทนค่าเดิม</span>` : '<span class="muted">วันอาทิตย์ไม่นับ</span>'}</div></div>` : ''}
+    <div class="card" style="margin-bottom:14px"><div class="per-th"><h3>จำนวนรถที่เข้าจอดต่อวัน</h3><div class="row-gap"><div class="seg">${[[14, '14 วัน'], [30, '30 วัน'], [90, '90 วัน'], [365, '1 ปี']].map(([v, t]) => `<button type="button" data-act="ct-range" data-id="${v}" aria-selected="${v === R}">${t}</button>`).join('')}</div>${can('data.export') ? '<button class="btn ghost sm" type="button" data-act="ct-csv">ส่งออก CSV</button><button class="btn ghost sm" type="button" data-act="ct-xlsx">ส่งออก Excel</button>' : ''}</div></div>
+      <div class="ct-legend"><span><i style="background:var(--sign)"></i>เช้า</span><span><i style="background:var(--mark)"></i>บ่าย</span>${missing ? `<span class="muted">· ยังไม่มีข้อมูล ${missing} วัน</span>` : ''}</div>
+      ${recd.length ? ctSvgDaily(rows) : '<p class="muted" style="padding:20px 0">ยังไม่มีข้อมูลในช่วงนี้ เริ่มบันทึกจากฟอร์มด้านบน</p>'}</div>
+    <div class="ct-grid"><div class="card"><h3>ค่าเฉลี่ยตามวัน (จ.–ส.)</h3><div class="ct-legend"><span><i style="background:var(--sign)"></i>เช้า</span><span><i style="background:var(--mark)"></i>บ่าย</span></div>${recd.length ? ctSvgDow(rows) : '<p class="muted">ยังไม่มีข้อมูล</p>'}</div>
+    <div class="card"><h3>รายวัน</h3><div class="table-wrap" style="max-height:420px;overflow:auto"><table class="tbl"><thead><tr><th>วันที่</th><th>เช้า</th><th>บ่าย</th><th>รวม</th><th>ผู้บันทึก</th>${isAdmin ? '<th></th>' : ''}</tr></thead><tbody>${rows.slice().reverse().map(r => { const cell = k => r[k] == null ? '<span class="muted">—</span>' : `<b>${r[k]}</b>`, edit = k => canDo ? `<button class="link" type="button" data-act="ct-edit" data-id="${r.d}|${k}" aria-label="แก้ไข${CT_SH[k]} ${r.d}">${cell(k)}</button>` : cell(k);
+        return `<tr><td class="nw">${DOW_TH[dow(r.d)]} ${esc(fmtDate(r.d))}</td><td>${edit('am')}</td><td>${edit('pm')}</td><td><b>${r.am == null && r.pm == null ? '—' : r.tot}</b></td><td class="sub">${esc(r.by)}</td>${isAdmin ? `<td class="keep nw">${r.am != null || r.pm != null ? `<button class="link danger" type="button" data-act="ct-del" data-id="${r.d}">ลบ</button>` : ''}</td>` : ''}</tr>`; }).join('') || '<tr><td colspan="6" class="muted">ไม่มีข้อมูล</td></tr>'}</tbody></table></div></div></div>`;
+}
+async function saveCount() {
+  const z = loftZone(); if (!z) return toast('ไม่พบสถานที่ Loft ในระบบ');
+  const date = $('ctDate').value, shift = $('ctShift').value, n = $('ctN').value.trim(), td = today();
+  const byName = $('ctBy') ? $('ctBy').value.trim().replace(/\s+/g, ' ') : '';
+  const err = !date ? 'เลือกวันที่' : date > td ? 'บันทึกล่วงหน้าไม่ได้' : isSun(date) ? 'นับเฉพาะวันจันทร์–เสาร์' : (isGuard && date < addDays(td, -1)) ? 'รปภ. บันทึกย้อนหลังได้ไม่เกิน 1 วัน' : !/^\d{1,3}$/.test(n) ? 'ใส่จำนวนรถเป็นตัวเลข 0–500' : +n > 500 ? 'จำนวนรถมากเกินไป ตรวจตัวเลขอีกครั้ง' : isGuard && !byName ? 'ใส่ชื่อผู้บันทึก' : '';
+  if (err) return toast(err);
+  if (isGuard) { try { localStorage.setItem('ct_by', byName); } catch (e) {} }
+  const id = `ct_${z.id}_${date}_${shift}`, old = db.counts.find(x => x.id === id), rec = { ...(old || { id, zone: z.id, date, shift }), n: +n, note: $('ctNote').value.trim() };
+  if (!rec.note) delete rec.note;
+  const who = isGuard ? `${byName} (${by()})` : whoNow();
+  if (old) { const keep = whoNow; rec.updatedAt = Date.now(); rec.updatedBy = who; rec.log = (old.log || []).concat({ at: Date.now(), a: `แก้จาก ${old.n} เป็น ${n} คัน`, by: who }).slice(-20); }
+  else { const t = Date.now(); rec.createdAt = t; rec.updatedAt = t; rec.createdBy = who; rec.updatedBy = who; rec.createdAcct = myAcct(); rec.log = [{ at: t, a: `บันทึก ${n} คัน`, by: who }]; }
+  S.ctDate = date; S.ctShift = shift;
+  try { await put('count', rec); toast(`บันทึกแล้ว ${DOW_TH[dow(date)]} ${fmtDate(date)} ${CT_SH[shift]} ${n} คัน`); } catch (e) { return; }
+  if (document.activeElement) document.activeElement.blur();
+  renderLoft();
+}
+function ctExportRows() { return ctRows(S.ctRange || 30); }
+function exportCountCsv() {
+  const z = loftZone(), rows = [['วันที่', 'วัน', 'เช้า (คัน)', 'บ่าย (คัน)', 'รวม (คัน)', 'ผู้บันทึก', 'หมายเหตุ']];
+  ctExportRows().forEach(r => rows.push([dmy(r.d), DOW_TH[dow(r.d)], r.am ?? '', r.pm ?? '', r.am == null && r.pm == null ? '' : r.tot, r.by, [r.rec.am && r.rec.am.note, r.rec.pm && r.rec.pm.note].filter(Boolean).join(' / ')]));
+  download(`นับรถ-${z ? z.name : 'Loft'}-${today()}.csv`, toCSV(rows), 'text/csv;charset=utf-8');
+}
+function exportCountXlsx() {
+  const z = loftZone(), rs = ctExportRows(), R = S.ctRange || 30, H = a => a.map(v => ({ v, s: 2 }));
+  const sumAm = rs.reduce((a, r) => a + (r.am || 0), 0), sumPm = rs.reduce((a, r) => a + (r.pm || 0), 0), nAm = rs.filter(r => r.am != null).length, nPm = rs.filter(r => r.pm != null).length;
+  const wd = [1, 2, 3, 4, 5, 6].map(d => { const a = rs.filter(r => dow(r.d) === d && r.am != null).map(r => r.am), p = rs.filter(r => dow(r.d) === d && r.pm != null).map(r => r.pm), m = v => v.length ? v.reduce((x, y) => x + y, 0) / v.length : ''; return [{ v: DOW_TH[d], s: 3 }, { v: m(a) === '' ? '' : Math.round(m(a) * 10) / 10, s: 4 }, { v: m(p) === '' ? '' : Math.round(m(p) * 10) / 10, s: 4 }]; });
+  const s1 = [[{ v: `จำนวนรถที่เข้าจอด ${z ? z.name : 'Loft'} (ย้อนหลัง ${R} วัน)`, s: 1 }], [{ v: `ช่วงวันที่ ${dmy(rs[0] ? rs[0].d : today())} ถึง ${dmy(today())} · นับวันจันทร์–เสาร์ · สร้างจากแอป`, s: 3 }], [],
+    H(['รายการ', 'เช้า', 'บ่าย', 'รวม']), [{ v: 'รวม (คัน)', s: 3 }, { v: sumAm, s: 4 }, { v: sumPm, s: 4 }, { v: sumAm + sumPm, s: 4 }], [{ v: 'เฉลี่ยต่อวันที่บันทึก', s: 3 }, { v: nAm ? Math.round(sumAm / nAm * 10) / 10 : '', s: 4 }, { v: nPm ? Math.round(sumPm / nPm * 10) / 10 : '', s: 4 }, { v: '', s: 4 }], [],
+    H(['เฉลี่ยตามวัน', 'เช้า', 'บ่าย']), ...wd];
+  const s2 = [[{ v: 'รายวัน', s: 1 }], H(['วันที่', 'วัน', 'เช้า (คัน)', 'บ่าย (คัน)', 'รวม (คัน)', 'ผู้บันทึก']), ...rs.map(r => [{ v: dmy(r.d), s: 3 }, { v: DOW_TH[dow(r.d)], s: 3 }, { v: r.am ?? '', s: 4 }, { v: r.pm ?? '', s: 4 }, { v: r.am == null && r.pm == null ? '' : r.tot, s: 4 }, { v: r.by, s: 3 }])];
+  const blob = xBook([{ name: 'สรุป', xml: xSheet(s1, { widths: [30, 12, 12, 12], merges: ['A1:D1', 'A2:D2'] }) }, { name: 'รายวัน', xml: xSheet(s2, { widths: [14, 8, 12, 12, 12, 24], merges: ['A1:F1'], freeze: [0, 2] }) }]);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `นับรถ-Loft-${today()}.xlsx`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); toast('ดาวน์โหลด Excel แล้ว');
+}
+
+/* ================= แจ้งเตือนในแอป =================
+   รถชั่วคราวที่จะเข้าจอดภายใน 15 นาที  และรถที่หมดเวลาจอดแล้ว (ภายใน 4 ชั่วโมง) — คิดจากรายการจองของวันนี้ทุกนาที ไม่ต้องมีข้อมูลเพิ่ม */
+const NF_LEAD = 15;
+let nfSeen = new Set(), nfAlert = null, nfOpen = false;
+try { nfSeen = new Set(JSON.parse(localStorage.getItem('nf_seen') || '[]')); } catch (e) {}
+function nfList() {
+  if (!user || !db.temp) return [];
+  const td = today(), now = hm2m(nowHM()), out = [];
+  db.temp.forEach(t => {
+    if (t.cancelled || !onDay(t, td)) return;
+    const f = hm2m(t.from), e = hm2m(t.to), where = `${zoneName(t.zone)}${t.slot ? ' ช่อง ' + t.slot : ''}`;
+    if (now < f && f - now <= NF_LEAD) out.push({ key: `${t.id}|${td}|soon`, k: 'soon', id: t.id, at: f, title: `อีก ${f - now} นาที จะเข้าจอด`, text: `ทะเบียน ${t.plate} · ${t.name} · ${t.from} น. · ${where}` });
+    else if (now >= e && now - e <= 240 && e > f) out.push({ key: `${t.id}|${td}|end`, k: 'end', id: t.id, at: e, title: 'หมดเวลาจอดแล้ว', text: `ทะเบียน ${t.plate} · ${t.name} · หมดเวลา ${t.to} น. · ${where}` });
+  });
+  return out.sort((a, b) => (a.k === b.k ? a.at - b.at : a.k === 'soon' ? -1 : 1));
+}
+function nfSave() { try { const td = today(); localStorage.setItem('nf_seen', JSON.stringify([...nfSeen].filter(k => k.split('|')[1] === td))); } catch (e) {} }
+function renderNotifs() {
+  const bell = $('bell'); if (!bell || !user) return;
+  const list = nfList(), unseen = list.filter(x => !nfSeen.has(x.key)), n = $('bellN');
+  n.hidden = !unseen.length; n.textContent = unseen.length > 9 ? '9+' : unseen.length;
+  bell.setAttribute('aria-label', unseen.length ? `การแจ้งเตือน ${unseen.length} รายการใหม่` : 'การแจ้งเตือน');
+  if (nfAlert === null) nfAlert = new Set(list.map(x => x.key));   // เปิดแอปครั้งแรก: ไม่เด้งรายการที่มีอยู่แล้ว (ยังเห็นที่กระดิ่ง)
+  else { const fresh = list.filter(x => !nfAlert.has(x.key)); fresh.forEach(x => nfAlert.add(x.key)); if (fresh.length && !nfOpen) toast(`🔔 ${fresh[0].title}: ${fresh[0].text}${fresh.length > 1 ? ` (และอีก ${fresh.length - 1} รายการ)` : ''}`); }
+  const P = $('nfPanel'); P.hidden = !nfOpen; if (!nfOpen) return;
+  P.innerHTML = `<div class="nf-h"><b>การแจ้งเตือน</b><span class="muted">แจ้งก่อนเข้าจอด ${NF_LEAD} นาที และเมื่อหมดเวลาจอด</span></div>` + (list.length ? list.map(x => `<button type="button" class="nf-i nf-${x.k}" data-act="nf-go" data-id="${esc(x.id)}"><b>${esc(x.title)}</b><span>${esc(x.text)}</span></button>`).join('') : '<p class="muted" style="padding:14px 4px">ยังไม่มีการแจ้งเตือนในขณะนี้</p>');
+  list.forEach(x => nfSeen.add(x.key)); nfSave(); n.hidden = true;
 }
 function dataRowsChk(q, fz, f) {
   return db.checks.filter(c => (!fz || c.zone === fz) && (!f || f === 'issue')).map(c => {
@@ -2192,10 +2345,11 @@ function renderSet() {
     </tbody></table></div><div class="row-gap" style="margin-top:12px"><button class="btn pri" data-act="save-perms">บันทึกสิทธิ์</button><button class="btn ghost" data-act="reset-perms">คืนค่าเริ่มต้น</button></div></div>` : '';
   let movesCard = '';
   if (can('perm.moves')) {
-    const { sched, done } = moveData(), R = S.mvRange || 90, d2 = R >= 3650 ? done : done.filter(x => x.at >= Date.now() - R * 864e5);
-    movesCard = `<div class="card wide"><h3>สรุปการย้ายช่อง (ที่จอดระยะยาว)</h3><p class="muted">กำหนดย้ายล่วงหน้า <b>${sched.length}</b> คน · ย้ายแล้ว <b>${d2.length}</b> ครั้ง</p>
+    const { sched, done, waiting } = moveData(), R = S.mvRange || 90, d2 = R >= 3650 ? done : done.filter(x => x.at >= Date.now() - R * 864e5);
+    movesCard = `<div class="card wide"><h3>สรุปการย้ายช่อง (ที่จอดระยะยาว)</h3><p class="muted">กำหนดย้ายล่วงหน้า <b>${sched.length}</b> คน${isAdmin ? ` (รวมจองจากคิวรอ ${sched.filter(x => x.q).length}) · ยังรอคิว <b>${waiting.length}</b> คน` : ''} · ย้ายแล้ว <b>${d2.length}</b> ครั้ง</p>
       <div class="utools"><select id="mvRange" aria-label="ช่วงเวลา">${[[30, '30 วันล่าสุด'], [90, '90 วันล่าสุด'], [365, '1 ปีล่าสุด'], [3650, 'ทั้งหมด']].map(([v, t]) => `<option value="${v}" ${v === R ? 'selected' : ''}>${t}</option>`).join('')}</select>${can('data.export') ? '<button class="btn ghost sm" data-act="export-moves">ส่งออก CSV</button>' : ''}</div>
-      <h4 style="margin:6px 0">กำหนดย้ายล่วงหน้า</h4><div class="table-wrap" style="overflow-x:auto"><table class="tbl"><thead><tr><th>วันที่ย้าย</th><th>ชื่อ-นามสกุล</th><th>ทะเบียน</th><th>จาก</th><th>ไป</th><th>ผู้บันทึก</th></tr></thead><tbody>${sched.map(x => `<tr><td class="nw">${esc(fmtDate(x.date))}</td><td>${esc(x.name)}</td><td class="nw">${esc(x.plate)}</td><td>${esc(x.from)}</td><td>${esc(x.to)}</td><td class="muted">${esc(x.by)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ไม่มีรายการที่กำหนดไว้</td></tr>'}</tbody></table></div>
+      <h4 style="margin:6px 0">กำหนดย้ายล่วงหน้า</h4><div class="table-wrap" style="overflow-x:auto"><table class="tbl"><thead><tr><th>วันที่ย้าย</th><th>ชื่อ-นามสกุล</th><th>ทะเบียน</th><th>จาก</th><th>ไป</th><th>ผู้บันทึก</th></tr></thead><tbody>${sched.map(x => `<tr><td class="nw">${esc(fmtDate(x.date))}</td><td>${esc(x.name)}${x.q ? ' <span class="status st-upcoming">จากคิวรอ</span>' : ''}</td><td class="nw">${x.plate ? esc(x.plate) : (x.q ? '<span class="status st-soon">รอข้อมูล</span>' : '')}</td><td>${esc(x.from)}</td><td>${esc(x.to)}</td><td class="muted">${esc(x.by)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ไม่มีรายการที่กำหนดไว้</td></tr>'}</tbody></table></div>
+      ${isAdmin ? `<h4 style="margin:14px 0 6px">ยังรอคิว (ยังไม่ได้กำหนดช่อง)</h4><div class="table-wrap" style="overflow-x:auto"><table class="tbl"><thead><tr><th>อันดับ</th><th>ชื่อ-นามสกุล</th><th>ทะเบียน</th><th>ต้องการ</th><th>ประเภท / ช่องปัจจุบัน</th><th>เข้าคิวเมื่อ</th></tr></thead><tbody>${waiting.map(x => `<tr><td>${x.rank}</td><td><b>${esc(x.name)}</b>${x.level === 'exec' ? ' <span class="status st-vip">ผู้บริหาร</span>' : ''}</td><td class="nw">${x.plate ? esc(x.plate) : '<span class="status st-soon">รอข้อมูล</span>'}</td><td>${esc(x.want)}</td><td>${esc(x.kind)}${x.cur ? ' · ' + esc(x.cur) : ''}</td><td class="nw muted">${esc(fmtTs(x.at))}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ไม่มีคนรอคิว</td></tr>'}</tbody></table></div>` : ''}
       <h4 style="margin:14px 0 6px">ย้ายแล้ว</h4><div class="table-wrap" style="overflow-x:auto;max-height:360px"><table class="tbl"><thead><tr><th>วันเวลา</th><th>ชื่อ-นามสกุล</th><th>ทะเบียน</th><th>จาก</th><th>ไป</th><th>วิธี</th><th>โดย</th></tr></thead><tbody>${d2.map(x => `<tr><td class="nw">${esc(fmtTs(x.at))}</td><td>${esc(x.name)}</td><td class="nw">${esc(x.plate)}</td><td>${esc(x.from)}</td><td>${esc(x.to)}</td><td>${x.auto ? 'อัตโนมัติตามกำหนด' : 'แก้ไขโดยผู้ดูแล'}</td><td class="muted">${esc(x.by)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ยังไม่มีการย้ายในช่วงนี้</td></tr>'}</tbody></table></div>
       <p class="muted" style="margin-top:8px;font-size:.88rem">ประวัติการย้ายก่อนอัปเดตนี้แสดงเฉพาะที่ระบบย้ายให้อัตโนมัติ การย้ายที่แก้ไขโดยตรงจะบันทึกครบตั้งแต่อัปเดตนี้เป็นต้นไป</p></div>`;
   }
@@ -2214,7 +2368,7 @@ function renderSet() {
 }
 
 /* ================= การกระทำ ================= */
-const GUARD_DENY = new Set(['rate-xlsx', 'per-xlsx', 'perm-here', 'new-perm-or-temp', 'edit-perm', 'del-temp', 'del-perm', 'toggle-perm', 'import', 'restore', 'restore-trash', 'purge', 'save-zone', 'del-zone', 'zone-up', 'apply-preset', 'seed-zones', 'relock', 'rm-member', 'force-pw', 'backup', 'export-data', 'export-sum', 'hist']);
+const GUARD_DENY = new Set(['rate-xlsx', 'per-xlsx', 'perm-here', 'new-perm-or-temp', 'edit-perm', 'del-temp', 'del-perm', 'toggle-perm', 'import', 'restore', 'restore-trash', 'purge', 'save-zone', 'del-zone', 'zone-up', 'apply-preset', 'seed-zones', 'relock', 'rm-member', 'force-pw', 'backup', 'export-data', 'export-sum', 'hist', 'ct-csv', 'ct-xlsx', 'ct-del']);
 async function act(b) {
   const a = b.dataset.act, id = b.dataset.id;
   if (['rm-member', 'force-pw', 'toggle-add-user', 'save-perms', 'reset-perms'].includes(a) && !isOwner()) return toast('เฉพาะผู้ดูแลหลักเท่านั้น');
@@ -2228,8 +2382,16 @@ async function act(b) {
   if (a.startsWith('q-') && !isAdmin) return toast('เฉพาะผู้ดูแลระบบเท่านั้น');
   const z = getZone(S.zone);
   switch (a) {
+    case 'bell': nfOpen = !nfOpen; return renderNotifs();
+    case 'nf-go': nfOpen = false; renderNotifs(); return gotoRec('temp', id);
+    case 'ct-save': return saveCount();
+    case 'ct-range': S.ctRange = +id || 30; return renderLoft();
+    case 'ct-edit': { const [d, k] = String(id).split('|'); S.ctDate = d; S.ctShift = k; renderLoft(); const nx = $('ctN'); if (nx) { nx.focus(); nx.select(); } return; }
+    case 'ct-del': { if (!isAdmin) return toast('เฉพาะผู้ดูแลระบบเท่านั้น'); const z0 = loftZone(), l = db.counts.filter(c => c.date === id && (!z0 || c.zone === z0.id)); if (!l.length || !await askConfirm(`ลบจำนวนรถของวันที่ <b>${esc(fmtDate(id))}</b> (เช้า/บ่าย)?`, 'ลบ', true)) return; await writeOps(l.map(c => ({ del: c.id }))).catch(() => {}); return toast('ลบแล้ว'); }
+    case 'ct-csv': return exportCountCsv();
+    case 'ct-xlsx': return exportCountXlsx();
     case 'q-open': S.tab = 'data'; S.dtab = 'queue'; saveUi(); renderAll(); return window.scrollTo({ top: 0 });
-    case 'q-more': S.qAll = !S.qAll; return renderQueue();
+    case 'q-view': S.qView = id === 'dash' ? 'dash' : 'list'; return renderData();
     case 'q-add': return editQueue();
     case 'q-edit': return editQueue(id);
     case 'q-up': case 'q-down': { const w = qWait(), i = w.findIndex(x => x.id === id); if (i < 0) return; return qMoveTo(id, a === 'q-up' ? i - 1 : i + 1); }
@@ -2319,7 +2481,7 @@ async function act(b) {
     case 'per-view': perState().view = b.dataset.v; return renderPeriod();
     case 'per-xlsx': return exportPeriodXlsx();
     case 'import': return $('importFile').click();
-    case 'backup': return download(`ที่จอดรถ-สำรอง-${today()}.json`, JSON.stringify({ app: 'parking', at: Date.now(), zones: db.zones, permanent: db.permanent, temp: db.temp, trash: db.trash, reg: db.reg, checks: db.checks, queue: db.queue }, null, 2), 'application/json');
+    case 'backup': return download(`ที่จอดรถ-สำรอง-${today()}.json`, JSON.stringify({ app: 'parking', at: Date.now(), zones: db.zones, permanent: db.permanent, temp: db.temp, trash: db.trash, reg: db.reg, checks: db.checks, queue: db.queue, counts: db.counts }, null, 2), 'application/json');
     case 'restore': return $('restoreFile').click();
     case 'relock': try { await rebuildLocks(); toast('ตรวจและสร้างดัชนีใหม่แล้ว'); } catch (e) { writeErr(e); } return;
     case 'restore-trash': return restoreTrash(id);
@@ -2437,9 +2599,9 @@ async function restoreBackup(f) {
     if (!Array.isArray(d.zones) || !Array.isArray(d.permanent) || !Array.isArray(d.temp)) throw 0;
     if (!await askConfirm(`กู้คืนจากไฟล์ ${esc(f.name)}? ข้อมูลปัจจุบันทั้งหมดจะถูกแทนที่ และทุกคนจะเห็นทันที (สถานที่ ${d.zones.length} ช่องประจำ ${d.permanent.length} จองชั่วคราว ${d.temp.length})`, 'กู้คืน', true, 'กู้คืนข้อมูลทั้งหมด')) return;
     const clean = (r, i) => { r = { ...r }; r.id = String(r.id || uid()).replace(/[\/.#$\[\]]/g, '_').slice(0, 120); if (i != null) r.ord = i; return r; };
-    const keepChk = !Array.isArray(d.checks), ops = [...docs.entries()].filter(([, v]) => !(keepChk && v.docKind === 'check') && !(!Array.isArray(d.reg) && v.docKind === 'reg') && !(!Array.isArray(d.queue) && v.docKind === 'queue')).map(([id]) => ({ del: id }));   // ไฟล์สำรองรุ่นเก่าไม่มีผลตรวจ/ทะเบียน: เก็บของเดิมไว้
+    const keepChk = !Array.isArray(d.checks), ops = [...docs.entries()].filter(([, v]) => !(keepChk && v.docKind === 'check') && !(!Array.isArray(d.reg) && v.docKind === 'reg') && !(!Array.isArray(d.queue) && v.docKind === 'queue') && !(!Array.isArray(d.counts) && v.docKind === 'count')).map(([id]) => ({ del: id }));   // ไฟล์สำรองรุ่นเก่าไม่มีผลตรวจ/ทะเบียน: เก็บของเดิมไว้
     d.zones.forEach((z, i) => ops.push({ kind: 'zone', rec: clean(z, i) })); d.permanent.forEach(p => ops.push({ kind: 'perm', rec: clean(p) }));
-    d.temp.forEach(t => ops.push({ kind: 'temp', rec: clean(t) })); (d.trash || []).forEach(t => ops.push({ kind: 'trash', rec: clean(t) })); (d.reg || []).forEach(t => ops.push({ kind: 'reg', rec: clean(t) })); (d.checks || []).forEach(t => ops.push({ kind: 'check', rec: clean(t) })); (d.queue || []).forEach(t => ops.push({ kind: 'queue', rec: clean(t) }));
+    d.temp.forEach(t => ops.push({ kind: 'temp', rec: clean(t) })); (d.trash || []).forEach(t => ops.push({ kind: 'trash', rec: clean(t) })); (d.reg || []).forEach(t => ops.push({ kind: 'reg', rec: clean(t) })); (d.checks || []).forEach(t => ops.push({ kind: 'check', rec: clean(t) })); (d.queue || []).forEach(t => ops.push({ kind: 'queue', rec: clean(t) })); (d.counts || []).forEach(t => ops.push({ kind: 'count', rec: clean(t) }));
     const last = new Map(); ops.forEach(o => last.set(o.del || o.rec.id, o));   // ลบก่อนแล้วเขียนทับด้วยรายการในไฟล์
     await writeOps([...last.values()]); await rebuildLocks().catch(console.error);
     toast('กู้คืนข้อมูลแล้ว');
@@ -2509,6 +2671,7 @@ function setNet(st) {
 /* ================= อีเวนต์ ================= */
 function bindEvents() {
   document.addEventListener('click', e => {
+    if (nfOpen && !e.target.closest('#bell, #nfPanel')) { nfOpen = false; renderNotifs(); }
     const d = e.target.closest('[data-dlg]'); if (d) return closeDlg(dlgBtns[+d.dataset.dlg].value);
     const ins = e.target.closest('[data-ins]'); if (ins) { $('insName').value = ins.dataset.ins; return closeDlg(true); }
     if (e.target.closest('[data-dlg-close]')) return closeDlg(false);
@@ -2565,6 +2728,7 @@ function bindEvents() {
   document.addEventListener('input', e => { if (['uQ', 'uRole', 'uSt'].includes(e.target.id)) userFilter(); });
   document.addEventListener('change', e => {
     const t = e.target;
+    if (t.id === 'ctDate' || t.id === 'ctShift') { if (t.id === 'ctDate') { if (t.value && isSun(t.value)) { toast('นับเฉพาะวันจันทร์–เสาร์'); t.value = S.ctDate || today(); } S.ctDate = t.value; } else S.ctShift = t.value; const ae = document.activeElement; if (ae) ae.blur(); return renderLoft(); }
     if (t.dataset && t.dataset.qrank) return qMoveTo(t.dataset.qrank, (+t.value || 1) - 1);
     if (t.id === 'qHolder') { const h = db.permanent.find(p => p.id === t.value); if (h) { $('qName').value = h.name || ''; $('qEmp').value = h.empId || ''; $('qPlate').value = h.plate || ''; $('qDept').value = h.dept || ''; $('qDiv').value = h.division || ''; if ($('qZone').value === 'any') $('qZone').value = h.zone; } return; }
     if (['uRole', 'uSt'].includes(t.id)) return userFilter();
@@ -2596,6 +2760,7 @@ function tick(force) {
   $('clock').textContent = fDL.format(n).replace(/^วัน/, '') + ' ' + nowHM() + ' น.';
   const m = today() + nowHM();
   if (m === lastMin && !force) return; lastMin = m;
+  renderNotifs();
   if (S.follow) { const sel = S.sel; setWindowNow(); S.sel = sel; }
   if (S.vDate < today()) S.vDate = today();
   if ($('sheet').hidden && $('dlg').hidden) scheduleRender();
@@ -2791,11 +2956,18 @@ function moveData() {   // สรุปการย้ายช่องขอ�
     done.push({ at: l.at, name: p.name, plate: p.plate, from, to, by: l.by || '', auto });
   }));
   done.sort((a, b) => b.at - a.at);
-  return { sched, done };
+  let waiting = [];
+  if (isAdmin) {   // รวมรายชื่อจากคิวรอที่จอด: จองช่องแล้ว (ตามกำหนดวัน) และยังรอคิว
+    db.queue.filter(e => e.assign).forEach(e => sched.push({ name: e.name, plate: e.plate || '', from: 'รอคิว', to: `${zoneName(e.assign.zone)} ${e.assign.slot}`, date: e.assign.date, by: e.updatedBy || e.createdBy || '', q: 1, miss: qMiss(e) }));
+    sched.sort((a, b) => a.date.localeCompare(b.date));
+    waiting = qWait().map((e, i) => ({ rank: i + 1, name: e.name, plate: e.plate || '', want: qWant(e), kind: Q_KIND[e.kind], level: e.level, cur: e.kind === 'new' ? '' : `${zoneName(e.curZone)} ${e.curSlot}`, miss: qMiss(e), at: e.createdAt }));
+  }
+  return { sched, done, waiting };
 }
 function exportMoves() {
-  const { sched, done } = moveData(), rows = [['สถานะ', 'วันที่', 'ชื่อ-นามสกุล', 'ทะเบียนรถ', 'จาก', 'ไป', 'วิธี', 'ผู้บันทึก']];
-  sched.forEach(x => rows.push(['กำหนดย้ายล่วงหน้า', dmy(x.date), x.name, x.plate, x.from, x.to, 'ตามกำหนดการ', x.by]));
+  const { sched, done, waiting } = moveData(), rows = [['สถานะ', 'วันที่', 'ชื่อ-นามสกุล', 'ทะเบียนรถ', 'จาก', 'ไป', 'วิธี', 'ผู้บันทึก']];
+  sched.forEach(x => rows.push(['กำหนดย้ายล่วงหน้า', dmy(x.date), x.name, x.plate || (x.q ? 'รอข้อมูล' : ''), x.from, x.to, x.q ? 'จองจากคิวรอ' : 'ตามกำหนดการ', x.by]));
+  waiting.forEach(x => rows.push(['รอคิว', '', x.name, x.plate || 'รอข้อมูล', x.cur, x.want, `อันดับ ${x.rank} · ${x.kind}${x.level === 'exec' ? ' · ผู้บริหาร' : ''}`, '']));
   done.forEach(x => rows.push(['ย้ายแล้ว', fmtTs(x.at), x.name, x.plate, x.from, x.to, x.auto ? 'อัตโนมัติตามกำหนด' : 'แก้ไขโดยผู้ดูแล', x.by]));
   download(`สรุปย้ายช่องระยะยาว-${today()}.csv`, toCSV(rows), 'text/csv;charset=utf-8');
 }

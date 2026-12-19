@@ -22,6 +22,7 @@ service cloud.firestore {
     function guardMay() {
       return isGuard() && (
         request.resource.data.docKind == 'check' ||
+        request.resource.data.docKind == 'count' ||
         (guardOwnTemp(request.resource.data) && (resource == null || guardOwnTemp(resource.data)))
       );
     }

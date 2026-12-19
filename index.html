@@ -45,6 +45,7 @@
       <button data-tab="set"><svg class="i"><use href="#i-gear"/></svg><span>ตั้งค่า</span></button>
     </nav>
     <div class="who">
+      <span class="bellwrap"><button id="bell" class="bell" type="button" data-act="bell" aria-label="การแจ้งเตือน" aria-haspopup="true"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 1 1 12 0v6l1.6 2H4.4L6 17zM10 21h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><b id="bellN" class="bell-n" hidden>0</b></button><div id="nfPanel" class="nf-panel" hidden></div></span>
       <span id="net" class="net" title="สถานะการเชื่อมต่อ"><i></i><span id="netTxt">กำลังเชื่อมต่อ</span></span>
       <span id="clock" class="clock"></span>
     </div>
@@ -121,6 +122,8 @@
           <select id="cShift" aria-label="กะ"><option value="d">กะกลางวัน 07:00–19:00</option><option value="n">กะกลางคืน 19:00–07:00</option></select>
         </div>
       </div>
+      <div id="loftBody" hidden></div>
+      <div id="chkMain">
       <div id="cProg" class="cprog"></div>
       <div class="map-wrap">
         <div class="map-col">
@@ -140,6 +143,7 @@
       <div class="print-head" id="cPrintHead"></div>
       <div class="table-wrap"><table class="tbl ck-tbl" id="cTable"></table></div>
       <div class="print-form" id="cPrintForm"></div>
+      </div>
     </section>
 
     <!-- ===== สรุป ===== -->
