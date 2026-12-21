@@ -1325,13 +1325,28 @@ function checkStats(days) {   // สำหรับหน้าสรุป
 
 /* ---------- สรุป ---------- */
 function rangeTemps(days) { const from = addDays(today(), -(days - 1)), to = today(); return db.temp.filter(t => !t.cancelled && t.date <= to && dEnd(t) >= from); }
+function movesCardHtml() {
+  let movesCard = '';
+  if (can('perm.moves')) {
+    const { sched, done, waiting } = moveData(), R = S.mvRange || 90, d2 = R >= 3650 ? done : done.filter(x => x.at >= Date.now() - R * 864e5);
+    movesCard = `<div class="card wide"><h3>สรุปการย้ายช่อง (ที่จอดระยะยาว)</h3><p class="muted">กำหนดย้ายล่วงหน้า <b>${sched.length}</b> คน${isAdmin ? ` (รวมจองจากคิวรอ ${sched.filter(x => x.q).length}) · ยังรอคิว <b>${waiting.length}</b> คน` : ''} · ย้ายแล้ว <b>${d2.length}</b> ครั้ง</p>
+      <div class="utools"><select id="mvRange" aria-label="ช่วงเวลา">${[[30, '30 วันล่าสุด'], [90, '90 วันล่าสุด'], [365, '1 ปีล่าสุด'], [3650, 'ทั้งหมด']].map(([v, t]) => `<option value="${v}" ${v === R ? 'selected' : ''}>${t}</option>`).join('')}</select>${can('data.export') ? '<button class="btn ghost sm" data-act="export-moves">ส่งออก CSV</button>' : ''}</div>
+      <h4 style="margin:6px 0">กำหนดย้ายล่วงหน้า</h4><div class="table-wrap" style="overflow-x:auto"><table class="tbl"><thead><tr><th>วันที่ย้าย</th><th>ชื่อ-นามสกุล</th><th>ทะเบียน</th><th>จาก</th><th>ไป</th><th>ผู้บันทึก</th></tr></thead><tbody>${sched.map(x => `<tr><td class="nw">${esc(fmtDate(x.date))}</td><td>${esc(x.name)}${x.q ? ' <span class="status st-upcoming">จากคิวรอ</span>' : ''}</td><td class="nw">${x.plate ? esc(x.plate) : (x.q ? '<span class="status st-soon">รอข้อมูล</span>' : '')}</td><td>${esc(x.from)}</td><td>${esc(x.to)}</td><td class="muted">${esc(x.by)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ไม่มีรายการที่กำหนดไว้</td></tr>'}</tbody></table></div>
+      ${isAdmin ? `<h4 style="margin:14px 0 6px">ยังรอคิว (ยังไม่ได้กำหนดช่อง)</h4><div class="table-wrap" style="overflow-x:auto"><table class="tbl"><thead><tr><th>อันดับ</th><th>ชื่อ-นามสกุล</th><th>ทะเบียน</th><th>ต้องการ</th><th>ประเภท / ช่องปัจจุบัน</th><th>เข้าคิวเมื่อ</th></tr></thead><tbody>${waiting.map(x => `<tr><td>${x.rank}</td><td><b>${esc(x.name)}</b>${x.level === 'exec' ? ' <span class="status st-vip">ผู้บริหาร</span>' : ''}</td><td class="nw">${x.plate ? esc(x.plate) : '<span class="status st-soon">รอข้อมูล</span>'}</td><td>${esc(x.want)}</td><td>${esc(x.kind)}${x.cur ? ' · ' + esc(x.cur) : ''}</td><td class="nw muted">${esc(fmtTs(x.at))}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ไม่มีคนรอคิว</td></tr>'}</tbody></table></div>` : ''}
+      <h4 style="margin:14px 0 6px">ย้ายแล้ว</h4><div class="table-wrap" style="overflow-x:auto;max-height:360px"><table class="tbl"><thead><tr><th>วันเวลา</th><th>ชื่อ-นามสกุล</th><th>ทะเบียน</th><th>จาก</th><th>ไป</th><th>วิธี</th><th>โดย</th></tr></thead><tbody>${d2.map(x => `<tr><td class="nw">${esc(fmtTs(x.at))}</td><td>${esc(x.name)}</td><td class="nw">${esc(x.plate)}</td><td>${esc(x.from)}</td><td>${esc(x.to)}</td><td>${x.auto ? 'อัตโนมัติตามกำหนด' : 'แก้ไขโดยผู้ดูแล'}</td><td class="muted">${esc(x.by)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ยังไม่มีการย้ายในช่วงนี้</td></tr>'}</tbody></table></div>
+      <p class="muted" style="margin-top:8px;font-size:.88rem">ประวัติการย้ายก่อนอัปเดตนี้แสดงเฉพาะที่ระบบย้ายให้อัตโนมัติ การย้ายที่แก้ไขโดยตรงจะบันทึกครบตั้งแต่อัปเดตนี้เป็นต้นไป</p></div>`;
+  }
+  return movesCard;
+}
 function renderSum() {
-  const st = S.stab || 'period';
+  const okMv = can('perm.moves'); $('stabMove').hidden = !okMv;
+  const st = S.stab === 'move' && !okMv ? 'period' : (S.stab || 'period');
   document.querySelectorAll('[data-act="stab"]').forEach(b => b.setAttribute('aria-selected', b.dataset.s === st));
-  $('perBody').hidden = st !== 'period'; $('rateBody').hidden = st !== 'rate'; $('sumBody').hidden = st !== 'over'; $('sumOverCtl').hidden = st !== 'over';
+  $('perBody').hidden = st !== 'period'; $('rateBody').hidden = st !== 'rate'; $('moveBody').hidden = st !== 'move'; $('sumBody').hidden = st !== 'over'; $('sumOverCtl').hidden = st !== 'over';
   $('sumLead').textContent = st === 'period' ? 'ใครมาจอดเท่าไหร่ ทั้งรถชั่วคราวและช่องประจำ' : st === 'rate' ? '% การมาจอดช่องประจำ เทียบหลายเดือน' : '';
   if (st === 'period') return renderPeriod();
   if (st === 'rate') return renderRate();
+  if (st === 'move') { $('sumLead').textContent = 'กำหนดย้ายล่วงหน้า คนที่ยังรอคิว และประวัติการย้ายช่อง ในที่เดียว'; $('moveBody').innerHTML = movesCardHtml() || '<div class="card"><p class="muted">ไม่มีสิทธิ์ดูสรุปการย้ายช่อง</p></div>'; return; }
   const R = +$('sRange').value || 30, d0 = addDays(today(), -(R - 1)), tl = rangeTemps(R), n = nowHM();
   $('sumLead').textContent = `${fmtDate(d0)} ถึง ${fmtDate(today())}`;
   let cap = 0, usedNow = 0;
@@ -2417,16 +2432,6 @@ function renderSet() {
     <tr><td colspan="4" style="background:var(--paper2);font-weight:600;color:var(--muted)">ผู้ใช้และสิทธิ์</td></tr>
     <tr><td>เพิ่ม/ลบผู้ใช้ เปลี่ยนบทบาท เปิด-ปิดบัญชี กำหนดสิทธิ์</td><td colspan="3" style="text-align:center" class="muted">เฉพาะผู้ดูแลหลัก (${esc(niceName(OWNER))})</td></tr>
     </tbody></table></div><div class="row-gap" style="margin-top:12px"><button class="btn pri" data-act="save-perms">บันทึกสิทธิ์</button><button class="btn ghost" data-act="reset-perms">คืนค่าเริ่มต้น</button></div></div>` : '';
-  let movesCard = '';
-  if (can('perm.moves')) {
-    const { sched, done, waiting } = moveData(), R = S.mvRange || 90, d2 = R >= 3650 ? done : done.filter(x => x.at >= Date.now() - R * 864e5);
-    movesCard = `<div class="card wide"><h3>สรุปการย้ายช่อง (ที่จอดระยะยาว)</h3><p class="muted">กำหนดย้ายล่วงหน้า <b>${sched.length}</b> คน${isAdmin ? ` (รวมจองจากคิวรอ ${sched.filter(x => x.q).length}) · ยังรอคิว <b>${waiting.length}</b> คน` : ''} · ย้ายแล้ว <b>${d2.length}</b> ครั้ง</p>
-      <div class="utools"><select id="mvRange" aria-label="ช่วงเวลา">${[[30, '30 วันล่าสุด'], [90, '90 วันล่าสุด'], [365, '1 ปีล่าสุด'], [3650, 'ทั้งหมด']].map(([v, t]) => `<option value="${v}" ${v === R ? 'selected' : ''}>${t}</option>`).join('')}</select>${can('data.export') ? '<button class="btn ghost sm" data-act="export-moves">ส่งออก CSV</button>' : ''}</div>
-      <h4 style="margin:6px 0">กำหนดย้ายล่วงหน้า</h4><div class="table-wrap" style="overflow-x:auto"><table class="tbl"><thead><tr><th>วันที่ย้าย</th><th>ชื่อ-นามสกุล</th><th>ทะเบียน</th><th>จาก</th><th>ไป</th><th>ผู้บันทึก</th></tr></thead><tbody>${sched.map(x => `<tr><td class="nw">${esc(fmtDate(x.date))}</td><td>${esc(x.name)}${x.q ? ' <span class="status st-upcoming">จากคิวรอ</span>' : ''}</td><td class="nw">${x.plate ? esc(x.plate) : (x.q ? '<span class="status st-soon">รอข้อมูล</span>' : '')}</td><td>${esc(x.from)}</td><td>${esc(x.to)}</td><td class="muted">${esc(x.by)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ไม่มีรายการที่กำหนดไว้</td></tr>'}</tbody></table></div>
-      ${isAdmin ? `<h4 style="margin:14px 0 6px">ยังรอคิว (ยังไม่ได้กำหนดช่อง)</h4><div class="table-wrap" style="overflow-x:auto"><table class="tbl"><thead><tr><th>อันดับ</th><th>ชื่อ-นามสกุล</th><th>ทะเบียน</th><th>ต้องการ</th><th>ประเภท / ช่องปัจจุบัน</th><th>เข้าคิวเมื่อ</th></tr></thead><tbody>${waiting.map(x => `<tr><td>${x.rank}</td><td><b>${esc(x.name)}</b>${x.level === 'exec' ? ' <span class="status st-vip">ผู้บริหาร</span>' : ''}</td><td class="nw">${x.plate ? esc(x.plate) : '<span class="status st-soon">รอข้อมูล</span>'}</td><td>${esc(x.want)}</td><td>${esc(x.kind)}${x.cur ? ' · ' + esc(x.cur) : ''}</td><td class="nw muted">${esc(fmtTs(x.at))}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">ไม่มีคนรอคิว</td></tr>'}</tbody></table></div>` : ''}
-      <h4 style="margin:14px 0 6px">ย้ายแล้ว</h4><div class="table-wrap" style="overflow-x:auto;max-height:360px"><table class="tbl"><thead><tr><th>วันเวลา</th><th>ชื่อ-นามสกุล</th><th>ทะเบียน</th><th>จาก</th><th>ไป</th><th>วิธี</th><th>โดย</th></tr></thead><tbody>${d2.map(x => `<tr><td class="nw">${esc(fmtTs(x.at))}</td><td>${esc(x.name)}</td><td class="nw">${esc(x.plate)}</td><td>${esc(x.from)}</td><td>${esc(x.to)}</td><td>${x.auto ? 'อัตโนมัติตามกำหนด' : 'แก้ไขโดยผู้ดูแล'}</td><td class="muted">${esc(x.by)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">ยังไม่มีการย้ายในช่วงนี้</td></tr>'}</tbody></table></div>
-      <p class="muted" style="margin-top:8px;font-size:.88rem">ประวัติการย้ายก่อนอัปเดตนี้แสดงเฉพาะที่ระบบย้ายให้อัตโนมัติ การย้ายที่แก้ไขโดยตรงจะบันทึกครบตั้งแต่อัปเดตนี้เป็นต้นไป</p></div>`;
-  }
   const backup = `<div class="card"><h3>สำรองข้อมูล</h3><p class="muted">ดาวน์โหลดไฟล์สำรองเก็บไว้เป็นระยะ ไฟล์มีข้อมูลส่วนบุคคลของพนักงาน เก็บในที่ปลอดภัย</p>
     <div class="row-gap"><button class="btn" data-act="backup">ดาวน์โหลดไฟล์สำรอง</button>${isAdmin ? '<button class="btn ghost" data-act="restore">กู้คืนจากไฟล์สำรอง</button><button class="btn ghost" data-act="relock">ตรวจดัชนีกันจองชน</button>' : ''}</div></div>`;
   const trash = db.trash.slice().sort((a, b) => b.deletedAt - a.deletedAt);
@@ -2437,7 +2442,7 @@ function renderSet() {
       return `<tr><td>${TT[x.type] || x.type}</td><td><b>${esc(it.name)}</b><div class="sub">${esc(it.plate || '')} ${esc(x.zoneName || '')} ${it.slot ? 'ช่อง ' + esc(it.slot) : ''} ${it.date ? fmtRange(it) : ''}</div></td><td class="nw sub">${fmtTs(x.deletedAt)}<br>${esc(x.deletedBy || '')}</td><td class="nw">${left} วัน</td>
         <td class="nw"><button class="link" data-act="restore-trash" data-id="${esc(x.id)}">กู้คืน</button>${isAdmin ? `<button class="link danger" data-act="purge" data-id="${esc(x.id)}">ลบถาวร</button>` : ''}</td></tr>`;
     }).join('')}</tbody></table></div>` : '<p class="muted">ถังขยะว่าง</p>'}</div>`;
-  $('setBody').innerHTML = `<div class="page-head"><h2>ตั้งค่า</h2></div><div class="set-grid">${me}${members}${permCard}${movesCard}${zones}${backup}${tr}</div>`;
+  $('setBody').innerHTML = `<div class="page-head"><h2>ตั้งค่า</h2></div><div class="set-grid">${me}${members}${permCard}${zones}${backup}${tr}</div>`;
   if (userFilterFn) userFilterFn();
 }
 
@@ -2811,7 +2816,7 @@ function bindEvents() {
     if (t.dataset && t.dataset.qrank) return qMoveTo(t.dataset.qrank, (+t.value || 1) - 1);
     if (t.id === 'qHolder') { const h = db.permanent.find(p => p.id === t.value); if (h) { $('qName').value = h.name || ''; $('qEmp').value = h.empId || ''; $('qPlate').value = h.plate || ''; $('qDept').value = h.dept || ''; $('qDiv').value = h.division || ''; if ($('qZone').value === 'any') $('qZone').value = h.zone; } return; }
     if (['uRole', 'uSt'].includes(t.id)) return userFilter();
-    if (t.id === 'mvRange') { S.mvRange = +t.value || 90; return renderSet(); }
+    if (t.id === 'mvRange') { S.mvRange = +t.value || 90; return renderSum(); }
     if (t.dataset && t.dataset.roleFor) return setRole(t.dataset.roleFor, t.value);
     if (t.dataset && t.dataset.statusFor) return setStatus(t.dataset.statusFor, t.checked);
   });
