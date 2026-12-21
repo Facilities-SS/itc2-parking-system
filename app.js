@@ -2029,7 +2029,7 @@ function renderLoft() {
   const best = rows.slice().sort((a, b) => b.tot - a.tot)[0], missing = rows.filter(r => r.d < td && r.am == null && r.pm == null).length;
   const card = (num, unit, title, sub, ico, cls) => `<div class="rcard ${cls}" style="cursor:default"><span class="rc-t">${title}</span><span class="rc-i">${ico}</span><b class="rc-n">${num}<small> ${unit}</small></b><span class="rc-s">${sub}</span></div>`;
   const myBy = (() => { try { return localStorage.getItem('ct_by') || ''; } catch (e) { return ''; } })();
-  const minD = isGuard ? addDays(td, -1) : addDays(td, -120);
+  const minD = isGuard ? addDays(td, -2) : '';   // รปภ. ย้อนหลังได้ 2 วัน · แอดมิน/สมาชิกไม่จำกัด
   box.innerHTML = `<div class="rcards">${card(tAm + tPm, 'คัน', `รถเข้าจอดรวม ${R} วัน`, `เช้า ${tAm} · บ่าย ${tPm}`, '🚗', 'c-all')
       + card(nAm ? (tAm / nAm).toFixed(1) : '-', 'คัน/วัน', 'เฉลี่ยช่วงเช้า', `จาก ${nAm} วันที่บันทึก`, '☀', 'c-soon')
       + card(nPm ? (tPm / nPm).toFixed(1) : '-', 'คัน/วัน', 'เฉลี่ยช่วงบ่าย', `จาก ${nPm} วันที่บันทึก`, '◐', 'c-ok')
@@ -2054,7 +2054,7 @@ async function saveCount() {
   const z = loftZone(); if (!z) return toast('ไม่พบสถานที่ Loft ในระบบ');
   const date = $('ctDate').value, shift = $('ctShift').value, n = $('ctN').value.trim(), td = today();
   const byName = $('ctBy') ? $('ctBy').value.trim().replace(/\s+/g, ' ') : '';
-  const err = !date ? 'เลือกวันที่' : date > td ? 'บันทึกล่วงหน้าไม่ได้' : isSun(date) ? 'นับเฉพาะวันจันทร์–เสาร์' : (isGuard && date < addDays(td, -1)) ? 'รปภ. บันทึกย้อนหลังได้ไม่เกิน 1 วัน' : !/^\d{1,3}$/.test(n) ? 'ใส่จำนวนรถเป็นตัวเลข 0–500' : +n > 500 ? 'จำนวนรถมากเกินไป ตรวจตัวเลขอีกครั้ง' : isGuard && !byName ? 'ใส่ชื่อผู้บันทึก' : '';
+  const err = !date ? 'เลือกวันที่' : date > td ? 'บันทึกล่วงหน้าไม่ได้' : isSun(date) ? 'นับเฉพาะวันจันทร์–เสาร์' : (isGuard && date < addDays(td, -2)) ? 'รปภ. บันทึกย้อนหลังได้ไม่เกิน 2 วัน' : !/^\d{1,3}$/.test(n) ? 'ใส่จำนวนรถเป็นตัวเลข 0–500' : +n > 500 ? 'จำนวนรถมากเกินไป ตรวจตัวเลขอีกครั้ง' : isGuard && !byName ? 'ใส่ชื่อผู้บันทึก' : '';
   if (err) return toast(err);
   if (isGuard) { try { localStorage.setItem('ct_by', byName); } catch (e) {} }
   const id = `ct_${z.id}_${date}_${shift}`, old = db.counts.find(x => x.id === id), rec = { ...(old || { id, zone: z.id, date, shift }), n: +n, note: $('ctNote').value.trim() };
