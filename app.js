@@ -1191,7 +1191,7 @@ function renderCheck() {
   const lz = loftZone();
   $('cZone').innerHTML = zs.map(z => `<option value="${esc(z.id)}">${esc(z.name)}</option>`).join('') + `<option value="${LOFT_OPT}">${esc(lz.name)}</option>`; $('cZone').value = S.cZone || '';
   $('chkMain').hidden = isL; $('loftBody').hidden = !isL; $('cDate').hidden = isL; $('cShift').hidden = isL;
-  if (isL) { $('cLead').textContent = 'ลาน Loft: บันทึกเฉพาะจำนวนรถที่เข้าจอด (ไม่ตรวจรายช่อง)'; return renderLoft(); }
+  if (isL) { $('cLead').textContent = 'ลาน Loft: นับจำนวนรถที่จอดอยู่ช่วงเช้า/บ่าย และบัตรสูญหาย (ไม่ตรวจรายช่อง)'; return renderLoft(); }
   if (!S.cShift) { const c = curShift(); S.cDate = c.date; S.cShift = c.sh; }
   $('cDate').value = S.cDate; $('cDate').max = today(); $('cShift').value = S.cShift;
   const z = getZone(S.cZone);
@@ -1993,96 +1993,142 @@ function queuePlan() {   // ถึงวันที่จองไว้: ล�
   });
 }
 /* ================= นับรถลาน Loft (เช้า / บ่าย จันทร์–เสาร์) =================
-   บันทึกจำนวนรถที่เข้ามาจอดต่อวันต่อช่วง เก็บเป็นเอกสาร docKind 'count' (id = ct_<ลาน>_<วัน>_<ช่วง>) ใส่ซ้ำช่วงเดิมจะเป็นการแก้ไขค่าเดิม */
+   ตัวเลขคือ "จำนวนรถที่จอดอยู่ ณ เวลานั้น" (ไม่ใช่รถเข้าใหม่) จึงไม่รวมเช้า+บ่าย — สรุปเป็นค่าเฉลี่ยและส่วนต่างของแต่ละช่วงแทน
+   เก็บเป็นเอกสาร docKind 'count' (id = ct_<ลาน>_<วัน>_<ช่วง>) ฟิลด์ n = จำนวนคัน, lost = บัตรสูญหาย (ใบ) ใส่ซ้ำช่วงเดิมจะเป็นการแก้ไขค่าเดิม
+   ลานจอดมี 98 คัน ทุกคันต้องแลกบัตร จึงติดตามบัตรสูญหายด้วย */
+const LOFT_CAP = 98;
 const CT_SH = { am: 'เช้า', pm: 'บ่าย' };
 const LOFT_OPT = '__loft';
 const loftZone = () => db.zones.find(z => /loft/i.test(String(z.name))) || { id: 'loft', name: 'Loft' };   // ไม่พบสถานที่ชื่อ Loft ก็ยังบันทึกได้ (ใช้รหัส loft)
 const isSun = d => dow(d) === 0;
 const DOW_TH = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
-const ctMap = (zid, from, to) => { const m = new Map(); db.counts.filter(c => (!zid || c.zone === zid) && c.date >= from && c.date <= to).forEach(c => { if (!m.has(c.date)) m.set(c.date, {}); m.get(c.date)[c.shift] = c; }); return m; };
-function ctRows(R) {
-  const z = loftZone(), td = today(), from = addDays(td, 1 - R), m = ctMap(z && z.id, from, td), rows = [];
-  for (let d = from; d <= td; d = addDays(d, 1)) { if (isSun(d)) continue; const r = m.get(d) || {}, am = r.am ? +r.am.n : null, pm = r.pm ? +r.pm.n : null; rows.push({ d, am, pm, tot: (am || 0) + (pm || 0), rec: r, by: [r.am, r.pm].filter(Boolean).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(x => x.updatedBy || x.createdBy || '')[0] || '' }); }
+const noYear = s => String(s).replace(/ \d{4}$/, '');
+const f1 = v => v == null || v === '' ? '—' : (Math.round(v * 10) / 10).toString();
+const wkStart = d => addDays(d, -((dow(d) + 6) % 7));
+const ctMap = (zid, from, to) => { const m = new Map(); db.counts.filter(c => (!zid || c.zone === zid) && (!from || c.date >= from) && (!to || c.date <= to)).forEach(c => { if (!m.has(c.date)) m.set(c.date, {}); m.get(c.date)[c.shift] = c; }); return m; };
+function ctRows(R) {   // รายวัน จันทร์–เสาร์ ย้อนหลัง R วัน
+  const z = loftZone(), td = today(), from = addDays(td, 1 - R), m = ctMap(z.id, from, td), rows = [];
+  for (let d = from; d <= td; d = addDays(d, 1)) {
+    if (isSun(d)) continue;
+    const r = m.get(d) || {}, am = r.am ? +r.am.n : null, pm = r.pm ? +r.pm.n : null, has = !!(r.am || r.pm);
+    rows.push({ d, am, pm, diff: am != null && pm != null ? pm - am : null, lost: has ? (r.am ? +r.am.lost || 0 : 0) + (r.pm ? +r.pm.lost || 0 : 0) : null, has, rec: r, by: [r.am, r.pm].filter(Boolean).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(x => x.updatedBy || x.createdBy || '')[0] || '' });
+  }
   return rows;
 }
-function ctSvgDaily(rows) {   // กราฟแท่งซ้อน เช้า + บ่าย (มากกว่า 100 วันรวมเป็นรายสัปดาห์)
-  let pts = rows.map(r => ({ l: r.d.slice(8, 10) + '/' + r.d.slice(5, 7), am: r.am || 0, pm: r.pm || 0, t: `${fmtDate(r.d)} เช้า ${r.am ?? '-'} · บ่าย ${r.pm ?? '-'}` }));
-  if (rows.length > 100) { pts = []; for (let i = 0; i < rows.length; i += 6) { const g = rows.slice(i, i + 6); pts.push({ l: g[0].d.slice(8, 10) + '/' + g[0].d.slice(5, 7), am: g.reduce((a, r) => a + (r.am || 0), 0), pm: g.reduce((a, r) => a + (r.pm || 0), 0), t: `สัปดาห์ ${fmtDate(g[0].d)} รวม` }); } }
-  const W = 920, H = 250, L = 40, B = 34, T = 12, Rr = 8, n = Math.max(1, pts.length), mx = Math.max(10, ...pts.map(p => p.am + p.pm)), top = Math.ceil(mx / 8) * 8, pw = (W - L - Rr) / n, bw = Math.max(3, Math.min(34, pw * .68)), y = v => H - B - (H - B - T) * v / top, every = Math.ceil(n / 16);
-  const grid = [0, .25, .5, .75, 1].map(f => { const v = Math.round(top * f), yy = y(v); return `<line x1="${L}" x2="${W - Rr}" y1="${yy}" y2="${yy}" style="stroke:var(--line)"/><text x="${L - 6}" y="${yy + 4}" text-anchor="end" font-size="11" style="fill:var(--muted)">${v}</text>`; }).join('');
-  const bars = pts.map((p, i) => { const x = L + pw * i + (pw - bw) / 2, h1 = (H - B - T) * p.am / top, h2 = (H - B - T) * p.pm / top; return `<g><title>${esc(p.t)}</title><rect x="${x.toFixed(1)}" y="${(H - B - h1).toFixed(1)}" width="${bw.toFixed(1)}" height="${h1.toFixed(1)}" style="fill:var(--sign)"/><rect x="${x.toFixed(1)}" y="${(H - B - h1 - h2).toFixed(1)}" width="${bw.toFixed(1)}" height="${h2.toFixed(1)}" style="fill:var(--mark)"/></g>${i % every === 0 ? `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 14}" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">${p.l}</text>` : ''}`; }).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="กราฟจำนวนรถที่เข้าจอดลาน Loft แยกเช้าและบ่าย" style="width:100%;height:auto;display:block">${grid}${bars}</svg>`;
+const avgOf = a => { const v = a.filter(x => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
+function ctGroup(rows, g) {   // g: day | week | month — เช้า/บ่ายเป็นค่าเฉลี่ย, บัตรสูญหายเป็นผลรวม
+  if (g === 'day') return rows.filter(r => r.has || r.d <= today()).map(r => ({ key: r.d, label: `${DOW_TH[dow(r.d)]} ${fmtDate(r.d)}`, short: r.d.slice(8, 10) + '/' + r.d.slice(5, 7), am: r.am, pm: r.pm, diff: r.diff, lost: r.lost, days: r.has ? 1 : 0, by: r.by, d: r.d }));
+  const m = new Map();
+  rows.forEach(r => { const k = g === 'week' ? wkStart(r.d) : r.d.slice(0, 7); if (!m.has(k)) m.set(k, []); m.get(k).push(r); });
+  return [...m.entries()].map(([k, l]) => {
+    const am = avgOf(l.map(r => r.am)), pm = avgOf(l.map(r => r.pm)), hasL = l.some(r => r.has);
+    const label = g === 'week' ? `${noYear(fmtDate(k))} – ${fmtDate(addDays(k, 5))}` : fmtDate(k + '-01').replace(/^\d+ /, ''), short = g === 'week' ? k.slice(8, 10) + '/' + k.slice(5, 7) : label.split(' ')[0];
+    return { key: k, label: g === 'week' ? 'สัปดาห์ ' + label : label, short, am, pm, diff: am != null && pm != null ? pm - am : null, lost: hasL ? l.reduce((s, r) => s + (r.lost || 0), 0) : null, days: l.filter(r => r.has).length, by: '', d: k };
+  });
+}
+function ctLine(pts) {   // แนวโน้มจำนวนรถที่จอดอยู่ เช้า / บ่าย (เส้นขาดเมื่อไม่มีข้อมูล)
+  const W = 920, H = 260, L = 40, B = 34, T = 14, Rr = 12, n = Math.max(1, pts.length), vals = pts.flatMap(p => [p.am, p.pm]).filter(v => v != null), mx = Math.max(10, ...vals), top = Math.ceil(mx / 10) * 10, lo = vals.length ? Math.max(0, Math.floor((Math.min(...vals) - 5) / 10) * 10) : 0;
+  const x = i => n === 1 ? (L + W - Rr) / 2 : L + (W - L - Rr) * i / (n - 1), y = v => H - B - (H - B - T) * (v - lo) / (top - lo), every = Math.ceil(n / 14);
+  const grid = [0, .25, .5, .75, 1].map(f => { const v = Math.round(lo + (top - lo) * f), yy = y(v); return `<line x1="${L}" x2="${W - Rr}" y1="${yy}" y2="${yy}" style="stroke:var(--line)"/><text x="${L - 6}" y="${yy + 4}" text-anchor="end" font-size="11" style="fill:var(--muted)">${v}</text>`; }).join('');
+  const path = (k, col) => { let d = '', open = false; pts.forEach((p, i) => { if (p[k] == null) { open = false; return; } d += `${open ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[k]).toFixed(1)} `; open = true; }); return `<path d="${d}" fill="none" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" style="stroke:${col}"/>`; };
+  const dots = (k, col) => pts.map((p, i) => p[k] == null ? '' : `<circle cx="${x(i).toFixed(1)}" cy="${y(p[k]).toFixed(1)}" r="3.6" style="fill:${col};stroke:#fff;stroke-width:1.2"><title>${esc(p.label)} ${CT_SH[k]} ${f1(p[k])} คัน</title></circle>`).join('');
+  const xl = pts.map((p, i) => i % every === 0 ? `<text x="${x(i).toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">${esc(p.short)}</text>` : '').join('');
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="แนวโน้มจำนวนรถที่จอดอยู่ในลาน Loft ช่วงเช้าและบ่าย" style="width:100%;height:auto;display:block">${grid}${path('am', 'var(--sign)')}${path('pm', 'var(--mark)')}${dots('am', 'var(--sign)')}${dots('pm', 'var(--mark)')}${xl}</svg>`;
+}
+function ctBars(pts, key, col, unit, aria) {   // แท่งเดี่ยว เช่น บัตรสูญหาย
+  const W = 920, H = 200, L = 40, B = 30, T = 12, Rr = 8, n = Math.max(1, pts.length), mx = Math.max(4, ...pts.map(p => p[key] || 0)), top = Math.ceil(mx / 4) * 4, pw = (W - L - Rr) / n, bw = Math.max(4, Math.min(40, pw * .66)), y = v => H - B - (H - B - T) * v / top, every = Math.ceil(n / 14);
+  const grid = [0, .5, 1].map(f => { const v = Math.round(top * f), yy = y(v); return `<line x1="${L}" x2="${W - Rr}" y1="${yy}" y2="${yy}" style="stroke:var(--line)"/><text x="${L - 6}" y="${yy + 4}" text-anchor="end" font-size="11" style="fill:var(--muted)">${v}</text>`; }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${aria}" style="width:100%;height:auto;display:block">${grid}${pts.map((p, i) => { const v = p[key] || 0, x = L + pw * i + (pw - bw) / 2; return `<rect x="${x.toFixed(1)}" y="${y(v).toFixed(1)}" width="${bw.toFixed(1)}" height="${(H - B - y(v)).toFixed(1)}" rx="2" style="fill:${col}"><title>${esc(p.label)} ${v} ${unit}</title></rect>${i % every === 0 ? `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 11}" text-anchor="middle" font-size="10.5" style="fill:var(--muted)">${esc(p.short)}</text>` : ''}`; }).join('')}</svg>`;
 }
 function ctSvgDow(rows) {   // ค่าเฉลี่ยตามวันในสัปดาห์ จ.–ส.
   const W = 460, H = 220, L = 34, B = 30, T = 12, avg = (d, k) => { const v = rows.filter(r => dow(r.d) === d && r[k] != null).map(r => r[k]); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; };
   const data = [1, 2, 3, 4, 5, 6].map(d => ({ l: DOW_TH[d], am: avg(d, 'am'), pm: avg(d, 'pm') })), mx = Math.max(5, ...data.flatMap(x => [x.am, x.pm])), top = Math.ceil(mx / 5) * 5, pw = (W - L - 6) / 6, bw = Math.min(26, pw * .34), y = v => H - B - (H - B - T) * v / top;
   const grid = [0, .5, 1].map(f => { const v = Math.round(top * f), yy = y(v); return `<line x1="${L}" x2="${W - 6}" y1="${yy}" y2="${yy}" style="stroke:var(--line)"/><text x="${L - 6}" y="${yy + 4}" text-anchor="end" font-size="11" style="fill:var(--muted)">${v}</text>`; }).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="ค่าเฉลี่ยจำนวนรถตามวัน" style="width:100%;height:auto;display:block">${grid}${data.map((x, i) => { const cx = L + pw * i + pw / 2; return `<title>${x.l}</title><rect x="${(cx - bw - 1).toFixed(1)}" y="${y(x.am).toFixed(1)}" width="${bw.toFixed(1)}" height="${(H - B - y(x.am)).toFixed(1)}" style="fill:var(--sign)"><title>${x.l} เช้า เฉลี่ย ${x.am.toFixed(1)}</title></rect><rect x="${(cx + 1).toFixed(1)}" y="${y(x.pm).toFixed(1)}" width="${bw.toFixed(1)}" height="${(H - B - y(x.pm)).toFixed(1)}" style="fill:var(--mark)"><title>${x.l} บ่าย เฉลี่ย ${x.pm.toFixed(1)}</title></rect><text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="12" style="fill:var(--ink)">${x.l}</text>`; }).join('')}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="ค่าเฉลี่ยจำนวนรถที่จอดอยู่ตามวัน" style="width:100%;height:auto;display:block">${grid}${data.map((x, i) => { const cx = L + pw * i + pw / 2; return `<rect x="${(cx - bw - 1).toFixed(1)}" y="${y(x.am).toFixed(1)}" width="${bw.toFixed(1)}" height="${(H - B - y(x.am)).toFixed(1)}" style="fill:var(--sign)"><title>${x.l} เช้า เฉลี่ย ${x.am.toFixed(1)}</title></rect><rect x="${(cx + 1).toFixed(1)}" y="${y(x.pm).toFixed(1)}" width="${bw.toFixed(1)}" height="${(H - B - y(x.pm)).toFixed(1)}" style="fill:var(--mark)"><title>${x.l} บ่าย เฉลี่ย ${x.pm.toFixed(1)}</title></rect><text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="12" style="fill:var(--ink)">${x.l}</text>`; }).join('')}</svg>`;
 }
+const ctLegend = extra => `<div class="ct-legend"><span><i style="background:var(--sign)"></i>เช้า</span><span><i style="background:var(--mark)"></i>บ่าย</span>${extra || ''}</div>`;
 function renderLoft() {
   const box = $('loftBody'); if (!box || S.cZone !== LOFT_OPT) return;
   const ae = document.activeElement; if (ae && /^(INPUT|TEXTAREA)$/.test(ae.tagName) && ae.closest('#ctForm')) return;   // กำลังกรอกอยู่ ไม่รีเฟรชทับ
-  const z = loftZone(), R = S.ctRange || 30, td = today(), rows = ctRows(R), canDo = can('count.do');
+  const z = loftZone(), R = S.ctRange || 30, G = ['day', 'week', 'month'].includes(S.ctGroup) ? S.ctGroup : 'day', td = today(), rows = ctRows(R), grp = ctGroup(rows, G), canDo = can('count.do');
   const ds = S.ctDate && S.ctDate <= td && !isSun(S.ctDate) ? S.ctDate : (isSun(td) ? addDays(td, -1) : td), sh = S.ctShift || (nowHM() < '12:00' ? 'am' : 'pm');
-  const cur = (ctMap(z && z.id, ds, ds).get(ds) || {})[sh];
-  const tAm = rows.reduce((a, r) => a + (r.am || 0), 0), tPm = rows.reduce((a, r) => a + (r.pm || 0), 0), recd = rows.filter(r => r.am != null || r.pm != null), nAm = rows.filter(r => r.am != null).length, nPm = rows.filter(r => r.pm != null).length;
-  const best = rows.slice().sort((a, b) => b.tot - a.tot)[0], missing = rows.filter(r => r.d < td && r.am == null && r.pm == null).length;
+  const cur = (ctMap(z.id, ds, ds).get(ds) || {})[sh];
+  const aAm = avgOf(rows.map(r => r.am)), aPm = avgOf(rows.map(r => r.pm)), dAvg = aAm != null && aPm != null ? aPm - aAm : null, recd = rows.filter(r => r.has);
+  let peak = null; rows.forEach(r => ['am', 'pm'].forEach(k => { if (r[k] != null && (!peak || r[k] > peak.n)) peak = { n: r[k], d: r.d, k }; }));
+  const lostR = rows.reduce((s, r) => s + (r.lost || 0), 0), all = ctMap(z.id), allLost = db.counts.filter(c => !z.id || c.zone === z.id).reduce((s, c) => s + (+c.lost || 0), 0), ym = td.slice(0, 7), yy = td.slice(0, 4);
+  const lostM = db.counts.filter(c => (!z.id || c.zone === z.id) && c.date.slice(0, 7) === ym).reduce((s, c) => s + (+c.lost || 0), 0), lostY = db.counts.filter(c => (!z.id || c.zone === z.id) && c.date.slice(0, 4) === yy).reduce((s, c) => s + (+c.lost || 0), 0);
   const card = (num, unit, title, sub, ico, cls) => `<div class="rcard ${cls}" style="cursor:default"><span class="rc-t">${title}</span><span class="rc-i">${ico}</span><b class="rc-n">${num}<small> ${unit}</small></b><span class="rc-s">${sub}</span></div>`;
   const myBy = (() => { try { return localStorage.getItem('ct_by') || ''; } catch (e) { return ''; } })();
   const minD = isGuard ? addDays(td, -2) : '';   // รปภ. ย้อนหลังได้ 2 วัน · แอดมิน/สมาชิกไม่จำกัด
-  box.innerHTML = `<div class="rcards">${card(tAm + tPm, 'คัน', `รถเข้าจอดรวม ${R} วัน`, `เช้า ${tAm} · บ่าย ${tPm}`, '🚗', 'c-all')
-      + card(nAm ? (tAm / nAm).toFixed(1) : '-', 'คัน/วัน', 'เฉลี่ยช่วงเช้า', `จาก ${nAm} วันที่บันทึก`, '☀', 'c-soon')
-      + card(nPm ? (tPm / nPm).toFixed(1) : '-', 'คัน/วัน', 'เฉลี่ยช่วงบ่าย', `จาก ${nPm} วันที่บันทึก`, '◐', 'c-ok')
-      + card(best && best.tot ? best.tot : '-', 'คัน', 'วันที่มากที่สุด', best && best.tot ? fmtDate(best.d) : 'ยังไม่มีข้อมูล', '▲', 'c-all')}</div>
-    ${canDo ? `<div class="card" id="ctForm" style="margin-bottom:14px"><h3>บันทึกจำนวนรถ ${z ? esc(z.name) : 'Loft'}</h3>
+  const pct = v => v == null ? '' : ` · ${Math.round(v / LOFT_CAP * 100)}% ของ ${LOFT_CAP} คัน`;
+  const seg = (items, act, val) => `<div class="seg">${items.map(([v, t]) => `<button type="button" data-act="${act}" data-id="${v}" aria-selected="${v === val}">${t}</button>`).join('')}</div>`;
+  const gName = { day: 'รายวัน', week: 'รายสัปดาห์', month: 'รายเดือน' }[G], dec = G !== 'day';
+  const monthsAll = (() => { const l = ctGroup(ctRows(366), 'month').slice(-12), i = l.findIndex(m => m.days); return i < 0 ? [] : l.slice(i); })();
+  box.innerHTML = `<div class="rcards">${card(f1(aAm), 'คัน', 'เฉลี่ยช่วงเช้า', `จอดอยู่ ณ ช่วงเช้า${pct(aAm)}`, '☀', 'c-soon')
+      + card(f1(aPm), 'คัน', 'เฉลี่ยช่วงบ่าย', `จอดอยู่ ณ ช่วงบ่าย${pct(aPm)}`, '◐', 'c-ok')
+      + card(dAvg == null ? '—' : (dAvg > 0 ? '+' : '') + f1(dAvg), 'คัน', 'ส่วนต่างบ่าย − เช้า', dAvg == null ? 'ยังไม่มีข้อมูลทั้งสองช่วง' : dAvg > 0 ? 'ช่วงบ่ายมีรถจอดมากกว่าเช้า' : dAvg < 0 ? 'ช่วงเช้ามีรถจอดมากกว่าบ่าย' : 'เท่ากัน', '⇅', 'c-all')
+      + card(peak ? peak.n : '—', 'คัน', 'จอดมากที่สุด', peak ? `${fmtDate(peak.d)} ช่วง${CT_SH[peak.k]}` : 'ยังไม่มีข้อมูล', '▲', 'c-all')
+      + card(lostR, 'ใบ', `บัตรสูญหาย ${R} วัน`, `เดือนนี้ ${lostM} · ปีนี้ ${lostY} · สะสม ${allLost}`, '🎫', lostR ? 'c-exp' : 'c-ok')}</div>
+    ${canDo ? `<div class="card" id="ctForm" style="margin-bottom:14px"><h3>บันทึกการนับรถ ${esc(z.name)} <small class="muted" style="font-weight:500">(ที่จอด ${LOFT_CAP} คัน)</small></h3>
       <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
-        <label class="f"><span>วันที่ <small class="muted">(จันทร์–เสาร์)</small></span><input id="ctDate" type="date" min="${minD}" max="${td}" value="${ds}"></label>
+        <label class="f"><span>วันที่ <small class="muted">(จันทร์–เสาร์)</small></span><input id="ctDate" type="date"${minD ? ` min="${minD}"` : ''} max="${td}" value="${ds}"></label>
         <label class="f"><span>ช่วง</span><select id="ctShift"><option value="am"${sh === 'am' ? ' selected' : ''}>เช้า</option><option value="pm"${sh === 'pm' ? ' selected' : ''}>บ่าย</option></select></label>
-        <label class="f"><span>จำนวนรถที่เข้าจอด (คัน)</span><input id="ctN" type="number" inputmode="numeric" min="0" max="500" step="1" value="${cur ? esc(cur.n) : ''}" placeholder="เช่น 42"></label>
+        <label class="f"><span>รถที่จอดอยู่ ณ ตอนนี้ (คัน)</span><input id="ctN" type="number" inputmode="numeric" min="0" max="200" step="1" value="${cur ? esc(cur.n) : ''}" placeholder="เช่น 45"></label>
+        <label class="f"><span>บัตรสูญหาย (ใบ)</span><input id="ctLost" type="number" inputmode="numeric" min="0" max="${LOFT_CAP}" step="1" value="${cur && +cur.lost ? esc(cur.lost) : ''}" placeholder="ไม่มี = เว้นว่าง"></label>
         ${isGuard ? `<label class="f"><span>ชื่อผู้บันทึก</span><input id="ctBy" maxlength="40" value="${esc(myBy)}" placeholder="ชื่อ-สกุล รปภ."></label>` : ''}
         <label class="f"><span>หมายเหตุ <small class="muted">(ไม่ใส่ก็ได้)</small></span><input id="ctNote" maxlength="100" value="${esc(cur && cur.note || '')}"></label>
       </div>
-      <div class="row-gap" style="margin-top:12px"><button class="btn pri" type="button" data-act="ct-save">${cur ? 'บันทึกการแก้ไข' : 'บันทึก'}</button>${cur ? `<span class="muted">มีข้อมูลช่วงนี้อยู่แล้ว (${esc(cur.n)} คัน) การบันทึกจะแทนค่าเดิม</span>` : '<span class="muted">วันอาทิตย์ไม่นับ</span>'}</div></div>` : ''}
-    <div class="card" style="margin-bottom:14px"><div class="per-th"><h3>จำนวนรถที่เข้าจอดต่อวัน</h3><div class="row-gap"><div class="seg">${[[14, '14 วัน'], [30, '30 วัน'], [90, '90 วัน'], [365, '1 ปี']].map(([v, t]) => `<button type="button" data-act="ct-range" data-id="${v}" aria-selected="${v === R}">${t}</button>`).join('')}</div>${can('data.export') ? '<button class="btn ghost sm" type="button" data-act="ct-csv">ส่งออก CSV</button><button class="btn ghost sm" type="button" data-act="ct-xlsx">ส่งออก Excel</button>' : ''}</div></div>
-      <div class="ct-legend"><span><i style="background:var(--sign)"></i>เช้า</span><span><i style="background:var(--mark)"></i>บ่าย</span>${missing ? `<span class="muted">· ยังไม่มีข้อมูล ${missing} วัน</span>` : ''}</div>
-      ${recd.length ? ctSvgDaily(rows) : '<p class="muted" style="padding:20px 0">ยังไม่มีข้อมูลในช่วงนี้ เริ่มบันทึกจากฟอร์มด้านบน</p>'}</div>
-    <div class="ct-grid"><div class="card"><h3>ค่าเฉลี่ยตามวัน (จ.–ส.)</h3><div class="ct-legend"><span><i style="background:var(--sign)"></i>เช้า</span><span><i style="background:var(--mark)"></i>บ่าย</span></div>${recd.length ? ctSvgDow(rows) : '<p class="muted">ยังไม่มีข้อมูล</p>'}</div>
-    <div class="card"><h3>รายวัน</h3><div class="table-wrap" style="max-height:420px;overflow:auto"><table class="tbl"><thead><tr><th>วันที่</th><th>เช้า</th><th>บ่าย</th><th>รวม</th><th>ผู้บันทึก</th>${isAdmin ? '<th></th>' : ''}</tr></thead><tbody>${rows.slice().reverse().map(r => { const cell = k => r[k] == null ? '<span class="muted">—</span>' : `<b>${r[k]}</b>`, edit = k => canDo ? `<button class="link" type="button" data-act="ct-edit" data-id="${r.d}|${k}" aria-label="แก้ไข${CT_SH[k]} ${r.d}">${cell(k)}</button>` : cell(k);
-        return `<tr><td class="nw">${DOW_TH[dow(r.d)]} ${esc(fmtDate(r.d))}</td><td>${edit('am')}</td><td>${edit('pm')}</td><td><b>${r.am == null && r.pm == null ? '—' : r.tot}</b></td><td class="sub">${esc(r.by)}</td>${isAdmin ? `<td class="keep nw">${r.am != null || r.pm != null ? `<button class="link danger" type="button" data-act="ct-del" data-id="${r.d}">ลบ</button>` : ''}</td>` : ''}</tr>`; }).join('') || '<tr><td colspan="6" class="muted">ไม่มีข้อมูล</td></tr>'}</tbody></table></div></div></div>`;
+      <div class="row-gap" style="margin-top:12px"><button class="btn pri" type="button" data-act="ct-save">${cur ? 'บันทึกการแก้ไข' : 'บันทึก'}</button>${cur ? `<span class="muted">มีข้อมูลช่วงนี้อยู่แล้ว (${esc(cur.n)} คัน) การบันทึกจะแทนค่าเดิม</span>` : '<span class="muted">นับรถที่ยังจอดอยู่ ณ เวลานั้น · วันอาทิตย์ไม่นับ · ย้อนหลัง: รปภ. ไม่เกิน 2 วัน</span>'}</div></div>` : ''}
+    <div class="card" style="margin-bottom:14px"><div class="per-th"><h3>แนวโน้มจำนวนรถที่จอดอยู่ <small class="muted" style="font-weight:500">${gName}${dec ? ' (ค่าเฉลี่ย)' : ''}</small></h3><div class="row-gap">${seg([['day', 'วัน'], ['week', 'สัปดาห์'], ['month', 'เดือน']], 'ct-group', G)}${seg([[14, '14 วัน'], [30, '30 วัน'], [90, '90 วัน'], [365, '1 ปี']], 'ct-range', R)}${can('data.export') ? '<button class="btn ghost sm" type="button" data-act="ct-csv">ส่งออก CSV</button><button class="btn ghost sm" type="button" data-act="ct-xlsx">ส่งออก Excel</button>' : ''}</div></div>
+      ${ctLegend('<span class="muted">· ตัวเลขคือจำนวนรถที่จอดอยู่ ณ ช่วงนั้น ไม่นำเช้า+บ่ายมารวมกัน</span>')}
+      ${recd.length ? ctLine(grp) : '<p class="muted" style="padding:20px 0">ยังไม่มีข้อมูลในช่วงนี้ เริ่มบันทึกจากฟอร์มด้านบน</p>'}</div>
+    <div class="ct-grid"><div class="card"><h3>ค่าเฉลี่ยตามวัน (จ.–ส.)</h3>${ctLegend()}${recd.length ? ctSvgDow(rows) : '<p class="muted">ยังไม่มีข้อมูล</p>'}</div>
+    <div class="card"><h3>${gName}</h3><div class="table-wrap" style="max-height:420px;overflow:auto"><table class="tbl"><thead><tr><th>${G === 'day' ? 'วันที่' : G === 'week' ? 'สัปดาห์' : 'เดือน'}</th><th>เช้า</th><th>บ่าย</th><th>บ่าย−เช้า</th><th>บัตรสูญหาย</th>${G === 'day' ? '<th>ผู้บันทึก</th>' : '<th>วันที่บันทึก</th>'}${isAdmin && G === 'day' ? '<th></th>' : ''}</tr></thead><tbody>${grp.slice().reverse().map(r => {
+        const cell = k => r[k] == null ? '<span class="muted">—</span>' : `<b>${dec ? f1(r[k]) : r[k]}</b>`, edit = k => canDo && G === 'day' ? `<button class="link" type="button" data-act="ct-edit" data-id="${r.d}|${k}" aria-label="แก้ไข${CT_SH[k]} ${r.d}">${cell(k)}</button>` : cell(k);
+        const ds2 = r.diff == null ? '<span class="muted">—</span>' : `<b style="color:${r.diff > 0 ? 'var(--mark-ink)' : r.diff < 0 ? 'var(--sign)' : 'inherit'}">${r.diff > 0 ? '+' : ''}${dec ? f1(r.diff) : r.diff}</b>`;
+        return `<tr><td class="nw">${esc(r.label)}</td><td>${edit('am')}</td><td>${edit('pm')}</td><td>${ds2}</td><td>${r.lost == null ? '<span class="muted">—</span>' : r.lost ? `<span class="status st-expired">${r.lost} ใบ</span>` : '0'}</td><td class="sub">${G === 'day' ? esc(r.by) : r.days + ' วัน'}</td>${isAdmin && G === 'day' ? `<td class="keep nw">${r.am != null || r.pm != null || r.lost != null ? `<button class="link danger" type="button" data-act="ct-del" data-id="${r.d}">ลบ</button>` : ''}</td>` : ''}</tr>`; }).join('') || '<tr><td colspan="7" class="muted">ไม่มีข้อมูล</td></tr>'}</tbody></table></div></div></div>
+    <div class="card" style="margin-top:14px"><div class="per-th"><h3>สรุปจำนวนบัตรที่สูญหาย <small class="muted" style="font-weight:500">${gName}</small></h3><div class="row-gap"><span class="status ${allLost ? 'st-expired' : 'st-free'}">สะสมทั้งหมด ${allLost} ใบ</span></div></div>
+      <div class="ct-lost">
+        <div>${recd.length ? ctBars(grp, 'lost', 'var(--stop)', 'ใบ', 'จำนวนบัตรสูญหายตามช่วงเวลา') : '<p class="muted">ยังไม่มีข้อมูล</p>'}</div>
+        <div class="table-wrap"><table class="tbl"><thead><tr><th>เดือน</th><th>บัตรสูญหาย</th><th>วันที่บันทึก</th></tr></thead><tbody>${monthsAll.slice().reverse().map(m => `<tr><td class="nw">${esc(m.label)}</td><td>${m.lost ? `<span class="status st-expired">${m.lost} ใบ</span>` : m.lost == null ? '<span class="muted">—</span>' : '0'}</td><td class="sub">${m.days} วัน</td></tr>`).join('') || '<tr><td colspan="3" class="muted">ไม่มีข้อมูล</td></tr>'}</tbody></table></div>
+      </div></div>`;
 }
 async function saveCount() {
-  const z = loftZone(); if (!z) return toast('ไม่พบสถานที่ Loft ในระบบ');
-  const date = $('ctDate').value, shift = $('ctShift').value, n = $('ctN').value.trim(), td = today();
+  const z = loftZone(), date = $('ctDate').value, shift = $('ctShift').value, n = $('ctN').value.trim(), lostS = $('ctLost').value.trim(), td = today();
   const byName = $('ctBy') ? $('ctBy').value.trim().replace(/\s+/g, ' ') : '';
-  const err = !date ? 'เลือกวันที่' : date > td ? 'บันทึกล่วงหน้าไม่ได้' : isSun(date) ? 'นับเฉพาะวันจันทร์–เสาร์' : (isGuard && date < addDays(td, -2)) ? 'รปภ. บันทึกย้อนหลังได้ไม่เกิน 2 วัน' : !/^\d{1,3}$/.test(n) ? 'ใส่จำนวนรถเป็นตัวเลข 0–500' : +n > 500 ? 'จำนวนรถมากเกินไป ตรวจตัวเลขอีกครั้ง' : isGuard && !byName ? 'ใส่ชื่อผู้บันทึก' : '';
+  const err = !date ? 'เลือกวันที่' : date > td ? 'บันทึกล่วงหน้าไม่ได้' : isSun(date) ? 'นับเฉพาะวันจันทร์–เสาร์' : (isGuard && date < addDays(td, -2)) ? 'รปภ. บันทึกย้อนหลังได้ไม่เกิน 2 วัน' : !/^\d{1,3}$/.test(n) ? 'ใส่จำนวนรถที่จอดอยู่เป็นตัวเลข' : +n > 200 ? 'จำนวนรถมากเกินไป ตรวจตัวเลขอีกครั้ง' : lostS && (!/^\d{1,2}$/.test(lostS) || +lostS > LOFT_CAP) ? `บัตรสูญหายใส่เป็นตัวเลข 0–${LOFT_CAP}` : isGuard && !byName ? 'ใส่ชื่อผู้บันทึก' : '';
   if (err) return toast(err);
   if (isGuard) { try { localStorage.setItem('ct_by', byName); } catch (e) {} }
-  const id = `ct_${z.id}_${date}_${shift}`, old = db.counts.find(x => x.id === id), rec = { ...(old || { id, zone: z.id, date, shift }), n: +n, note: $('ctNote').value.trim() };
+  const lost = lostS ? +lostS : 0, id = `ct_${z.id}_${date}_${shift}`, old = db.counts.find(x => x.id === id), rec = { ...(old || { id, zone: z.id, date, shift }), n: +n, lost, note: $('ctNote').value.trim() };
   if (!rec.note) delete rec.note;
-  const who = isGuard ? `${byName} (${by()})` : whoNow();
-  if (old) { const keep = whoNow; rec.updatedAt = Date.now(); rec.updatedBy = who; rec.log = (old.log || []).concat({ at: Date.now(), a: `แก้จาก ${old.n} เป็น ${n} คัน`, by: who }).slice(-20); }
-  else { const t = Date.now(); rec.createdAt = t; rec.updatedAt = t; rec.createdBy = who; rec.updatedBy = who; rec.createdAcct = myAcct(); rec.log = [{ at: t, a: `บันทึก ${n} คัน`, by: who }]; }
+  if (!rec.lost) delete rec.lost;
+  const who = isGuard ? `${byName} (${by()})` : whoNow(), t = Date.now(), tx = `${n} คัน${lost ? ` · บัตรสูญหาย ${lost} ใบ` : ''}`;
+  if (old) { rec.updatedAt = t; rec.updatedBy = who; rec.log = (old.log || []).concat({ at: t, a: `แก้จาก ${old.n} คัน${+old.lost ? ` (บัตรสูญหาย ${old.lost})` : ''} เป็น ${tx}`, by: who }).slice(-20); }
+  else { rec.createdAt = t; rec.updatedAt = t; rec.createdBy = who; rec.updatedBy = who; rec.createdAcct = myAcct(); rec.log = [{ at: t, a: `บันทึก ${tx}`, by: who }]; }
   S.ctDate = date; S.ctShift = shift;
-  try { await put('count', rec); toast(`บันทึกแล้ว ${DOW_TH[dow(date)]} ${fmtDate(date)} ${CT_SH[shift]} ${n} คัน`); } catch (e) { return; }
+  try { await put('count', rec); toast(`บันทึกแล้ว ${DOW_TH[dow(date)]} ${fmtDate(date)} ${CT_SH[shift]} ${tx}`); } catch (e) { return; }
   if (document.activeElement) document.activeElement.blur();
   renderLoft();
 }
-function ctExportRows() { return ctRows(S.ctRange || 30); }
+function ctExportSets() {
+  const rows = ctRows(S.ctRange || 30), G = ['day', 'week', 'month'].includes(S.ctGroup) ? S.ctGroup : 'day';
+  return { rows, G, day: ctGroup(rows, 'day'), week: ctGroup(rows, 'week'), month: ctGroup(rows, 'month') };
+}
 function exportCountCsv() {
-  const z = loftZone(), rows = [['วันที่', 'วัน', 'เช้า (คัน)', 'บ่าย (คัน)', 'รวม (คัน)', 'ผู้บันทึก', 'หมายเหตุ']];
-  ctExportRows().forEach(r => rows.push([dmy(r.d), DOW_TH[dow(r.d)], r.am ?? '', r.pm ?? '', r.am == null && r.pm == null ? '' : r.tot, r.by, [r.rec.am && r.rec.am.note, r.rec.pm && r.rec.pm.note].filter(Boolean).join(' / ')]));
-  download(`นับรถ-${z ? z.name : 'Loft'}-${today()}.csv`, toCSV(rows), 'text/csv;charset=utf-8');
+  const z = loftZone(), E = ctExportSets(), g = E[E.G], dec = E.G !== 'day', n1 = v => v == null ? '' : dec ? Math.round(v * 10) / 10 : v;
+  const rows = [[E.G === 'day' ? 'วันที่' : E.G === 'week' ? 'สัปดาห์' : 'เดือน', 'เช้า (คัน)', 'บ่าย (คัน)', 'บ่าย−เช้า', 'บัตรสูญหาย (ใบ)', E.G === 'day' ? 'ผู้บันทึก' : 'จำนวนวันที่บันทึก', 'หมายเหตุ']];
+  g.forEach(r => rows.push([E.G === 'day' ? dmy(r.d) : r.label, n1(r.am), n1(r.pm), n1(r.diff), r.lost ?? '', E.G === 'day' ? r.by : r.days, E.G === 'day' ? [(E.rows.find(x => x.d === r.d) || { rec: {} }).rec.am, (E.rows.find(x => x.d === r.d) || { rec: {} }).rec.pm].filter(Boolean).map(c => c.note).filter(Boolean).join(' / ') : '']));
+  download(`นับรถ-${z.name}-${{ day: 'รายวัน', week: 'รายสัปดาห์', month: 'รายเดือน' }[E.G]}-${today()}.csv`, toCSV(rows), 'text/csv;charset=utf-8');
 }
 function exportCountXlsx() {
-  const z = loftZone(), rs = ctExportRows(), R = S.ctRange || 30, H = a => a.map(v => ({ v, s: 2 }));
-  const sumAm = rs.reduce((a, r) => a + (r.am || 0), 0), sumPm = rs.reduce((a, r) => a + (r.pm || 0), 0), nAm = rs.filter(r => r.am != null).length, nPm = rs.filter(r => r.pm != null).length;
-  const wd = [1, 2, 3, 4, 5, 6].map(d => { const a = rs.filter(r => dow(r.d) === d && r.am != null).map(r => r.am), p = rs.filter(r => dow(r.d) === d && r.pm != null).map(r => r.pm), m = v => v.length ? v.reduce((x, y) => x + y, 0) / v.length : ''; return [{ v: DOW_TH[d], s: 3 }, { v: m(a) === '' ? '' : Math.round(m(a) * 10) / 10, s: 4 }, { v: m(p) === '' ? '' : Math.round(m(p) * 10) / 10, s: 4 }]; });
-  const s1 = [[{ v: `จำนวนรถที่เข้าจอด ${z ? z.name : 'Loft'} (ย้อนหลัง ${R} วัน)`, s: 1 }], [{ v: `ช่วงวันที่ ${dmy(rs[0] ? rs[0].d : today())} ถึง ${dmy(today())} · นับวันจันทร์–เสาร์ · สร้างจากแอป`, s: 3 }], [],
-    H(['รายการ', 'เช้า', 'บ่าย', 'รวม']), [{ v: 'รวม (คัน)', s: 3 }, { v: sumAm, s: 4 }, { v: sumPm, s: 4 }, { v: sumAm + sumPm, s: 4 }], [{ v: 'เฉลี่ยต่อวันที่บันทึก', s: 3 }, { v: nAm ? Math.round(sumAm / nAm * 10) / 10 : '', s: 4 }, { v: nPm ? Math.round(sumPm / nPm * 10) / 10 : '', s: 4 }, { v: '', s: 4 }], [],
-    H(['เฉลี่ยตามวัน', 'เช้า', 'บ่าย']), ...wd];
-  const s2 = [[{ v: 'รายวัน', s: 1 }], H(['วันที่', 'วัน', 'เช้า (คัน)', 'บ่าย (คัน)', 'รวม (คัน)', 'ผู้บันทึก']), ...rs.map(r => [{ v: dmy(r.d), s: 3 }, { v: DOW_TH[dow(r.d)], s: 3 }, { v: r.am ?? '', s: 4 }, { v: r.pm ?? '', s: 4 }, { v: r.am == null && r.pm == null ? '' : r.tot, s: 4 }, { v: r.by, s: 3 }])];
-  const blob = xBook([{ name: 'สรุป', xml: xSheet(s1, { widths: [30, 12, 12, 12], merges: ['A1:D1', 'A2:D2'] }) }, { name: 'รายวัน', xml: xSheet(s2, { widths: [14, 8, 12, 12, 12, 24], merges: ['A1:F1'], freeze: [0, 2] }) }]);
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `นับรถ-Loft-${today()}.xlsx`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); toast('ดาวน์โหลด Excel แล้ว');
+  const z = loftZone(), E = ctExportSets(), R = S.ctRange || 30, H = a => a.map(v => ({ v, s: 2 })), rs = E.rows, N = v => ({ v: v == null ? '' : Math.round(v * 10) / 10, s: 4 });
+  const aAm = avgOf(rs.map(r => r.am)), aPm = avgOf(rs.map(r => r.pm)), lostR = rs.reduce((s, r) => s + (r.lost || 0), 0);
+  const wd = [1, 2, 3, 4, 5, 6].map(d => [{ v: DOW_TH[d], s: 3 }, N(avgOf(rs.filter(r => dow(r.d) === d).map(r => r.am))), N(avgOf(rs.filter(r => dow(r.d) === d).map(r => r.pm)))]);
+  const s1 = [[{ v: `จำนวนรถที่จอดอยู่ ${z.name} (ย้อนหลัง ${R} วัน)`, s: 1 }], [{ v: `ช่วงวันที่ ${dmy(rs[0] ? rs[0].d : today())} ถึง ${dmy(today())} · วันจันทร์–เสาร์ · ตัวเลขคือรถที่จอดอยู่ ณ ช่วงนั้น (ไม่รวมเช้า+บ่าย) · ที่จอด ${LOFT_CAP} คัน`, s: 3 }], [],
+    H(['รายการ', 'เช้า', 'บ่าย', 'บ่าย−เช้า']), [{ v: 'ค่าเฉลี่ย (คัน)', s: 3 }, N(aAm), N(aPm), N(aAm != null && aPm != null ? aPm - aAm : null)], [], H(['เฉลี่ยตามวัน', 'เช้า', 'บ่าย']), ...wd, [], H(['บัตรสูญหายในช่วงนี้ (ใบ)']), [{ v: lostR, s: 4 }]];
+  const sheet = (name, g, dec) => ({ name, xml: xSheet([[{ v: name, s: 1 }], H([name === 'รายวัน' ? 'วันที่' : name === 'รายสัปดาห์' ? 'สัปดาห์' : 'เดือน', 'เช้า (คัน)', 'บ่าย (คัน)', 'บ่าย−เช้า', 'บัตรสูญหาย (ใบ)', name === 'รายวัน' ? 'ผู้บันทึก' : 'จำนวนวันที่บันทึก']), ...g.map(r => [{ v: name === 'รายวัน' ? dmy(r.d) : r.label, s: 3 }, N(r.am), N(r.pm), N(r.diff), { v: r.lost ?? '', s: 4 }, name === 'รายวัน' ? { v: r.by, s: 3 } : { v: r.days, s: 4 }])], { widths: [26, 12, 12, 12, 16, 22], merges: ['A1:F1'], freeze: [0, 2] }) });
+  const blob = xBook([{ name: 'สรุป', xml: xSheet(s1, { widths: [30, 12, 12, 12], merges: ['A1:D1', 'A2:D2'] }) }, sheet('รายวัน', E.day), sheet('รายสัปดาห์', E.week), sheet('รายเดือน', E.month)]);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `นับรถ-${z.name}-${today()}.xlsx`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); toast('ดาวน์โหลด Excel แล้ว');
 }
 
 /* ================= แจ้งเตือนในแอป =================
@@ -2414,6 +2460,7 @@ async function act(b) {
     case 'nf-go': nfOpen = false; renderNotifs(); return gotoRec('temp', id);
     case 'ct-save': return saveCount();
     case 'ct-range': S.ctRange = +id || 30; return renderLoft();
+    case 'ct-group': S.ctGroup = id; return renderLoft();
     case 'ct-edit': { const [d, k] = String(id).split('|'); S.ctDate = d; S.ctShift = k; renderLoft(); const nx = $('ctN'); if (nx) { nx.focus(); nx.select(); } return; }
     case 'ct-del': { if (!isAdmin) return toast('เฉพาะผู้ดูแลระบบเท่านั้น'); const z0 = loftZone(), l = db.counts.filter(c => c.date === id && (!z0 || c.zone === z0.id)); if (!l.length || !await askConfirm(`ลบจำนวนรถของวันที่ <b>${esc(fmtDate(id))}</b> (เช้า/บ่าย)?`, 'ลบ', true)) return; await writeOps(l.map(c => ({ del: c.id }))).catch(() => {}); return toast('ลบแล้ว'); }
     case 'ct-csv': return exportCountCsv();
