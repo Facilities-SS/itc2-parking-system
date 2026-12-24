@@ -184,6 +184,7 @@
         <button class="btn pri" data-act="new-perm-or-temp" type="button" id="dNew">+ ลงทะเบียนใหม่</button>
         <button class="btn ghost" data-act="import" type="button" id="dImport">นำเข้า Excel / CSV</button>
         <button class="btn ghost" data-act="export-data" type="button">ส่งออก CSV</button>
+        <button class="btn ghost" data-act="export-form" type="button" id="dExportForm" hidden>ส่งออก Excel (แบบฟอร์มเดิม)</button>
         <span class="muted" id="dCount"></span>
       </div>
       <div class="rcards" id="dCards" hidden></div>
@@ -246,6 +247,8 @@
       <label class="f g-perm"><span>รหัสพนักงาน</span><input id="bEmp" maxlength="20" autocomplete="off"></label>
       <label class="f g-perm"><span>ฝ่าย</span><input id="bDiv" maxlength="60"></label>
       <label class="f g-perm"><span>แผนก</span><input id="bDept" maxlength="60"></label>
+      <label class="f g-perm"><span>วันที่เข้าจอด <small class="muted">(ไม่ใส่ก็ได้)</small></span><input id="bSince" type="date"></label>
+      <label class="f g-perm"><span>หมายเหตุ <small class="muted">(เช่น เกษียณสิ้นปี)</small></span><input id="bPNote" maxlength="80"></label>
       <label class="f" id="bSlotWrap"><span>หมายเลขช่อง</span><select id="bSlot"></select></label>
       <div class="f span2 g-perm psched"><span>กำหนดการล่วงหน้า <small class="muted">(ไม่ใส่ก็ได้ ถึงวันแล้วระบบเปลี่ยนให้เอง ไม่ต้องกลับมากด)</small></span>
         <div class="grid2">
