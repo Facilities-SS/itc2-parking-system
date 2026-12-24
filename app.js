@@ -464,11 +464,13 @@ async function rebuildLocks() {   // สร้างดัชนีใหม่�
 }
 
 /* ================= ผังช่องจอด ณ ช่วงเวลา ================= */
+/* ช่องประจำ ณ วันที่ดู: รวมคิวรอที่จองช่องไว้และถึงวันเริ่มใช้แล้ว (ระบบจะลงทะเบียนจริงเมื่อถึงวันนั้น แต่ผังต้องแสดงล่วงหน้า) */
+const permAt = d => db.permanent.concat(db.queue.filter(e => e.assign && e.assign.date <= d && !db.permanent.some(p => p.id === 'pq' + e.id)).map(e => ({ id: 'pq' + e.id, qid: e.id, fromQueue: true, name: e.name, empId: e.empId || '', plate: e.plate || '', dept: e.dept || '', division: e.division || '', zone: e.assign.zone, slot: e.assign.slot, active: true })));
 function occupancy(z, date, from, to) {
   const temps = db.temp.filter(t => t.zone === z.id && onDay(t, date) && isLiveOn(t, date));
   const inWin = temps.filter(t => overlap(t.from, t.to, from, to));
   if (z.free) return { free: true, cap: capOf(z), items: inWin, used: inWin.length, perm: 0, tmp: inWin.length, loose: [], temps };
-  const perm = db.permanent.filter(p => zoneOn(p, date) === z.id && permOn(p, date));
+  const perm = permAt(date).filter(p => zoneOn(p, date) === z.id && permOn(p, date));
   const permBy = new Map(perm.map(p => [normSlot(slotOn(p, date)), p]));
   const tempBy = new Map(), laterBy = new Map(), loose = [];
   inWin.slice().sort((a, b) => a.from.localeCompare(b.from)).forEach(t => {
@@ -484,7 +486,7 @@ function occupancy(z, date, from, to) {
 function isLiveOn(t, date) { if (t.cancelled || !onDay(t, date)) return false; const td = today(); return date > td || (date === td && t.to > nowHM()); }
 function freeSlotsFor(z, date, from, to, exceptId) {
   if (!z || z.free) return [];
-  const occ = new Set(db.permanent.filter(p => zoneOn(p, date) === z.id && permOn(p, date)).map(p => normSlot(slotOn(p, date))));
+  const occ = new Set(permAt(date).filter(p => zoneOn(p, date) === z.id && permOn(p, date)).map(p => normSlot(slotOn(p, date))));
   db.temp.forEach(t => { if (t.id !== exceptId && t.zone === z.id && onDay(t, date) && t.slot && isLiveOn(t, date) && overlap(t.from, t.to, from, to)) occ.add(normSlot(t.slot)); });
   return tempSlotsOf(z).filter(s => !occ.has(normSlot(s)));
 }
@@ -849,13 +851,13 @@ function renderPanelInner(z, o) {
   const histBtn = (kind, id) => `<button class="btn ghost sm" data-act="hist" data-kind="${kind}" data-id="${esc(id)}">ประวัติการแก้ไข</button>`;
   const otherList = (list, title) => list.length ? `<div class="p-list"><h4>${title}</h4><ul>${list.map(t => `<li><span>${esc(t.from)}–${esc(t.to)} ${esc(short(t.name, 22))}</span><button class="link" data-act="sel-temp" data-id="${esc(t.id)}">ดู</button></li>`).join('')}</ul></div>` : '';
   if (sel && sel.perm) {
-    const r = db.permanent.find(x => x.id === sel.perm); if (!r) { S.sel = null; return renderPanelInner(z, o); }
+    const r = permAt(S.vDate).find(x => x.id === sel.perm); if (!r) { S.sel = null; return renderPanelInner(z, o); }
     p.innerHTML = `<div class="p-slot">${esc(slotOn(r, S.vDate))}</div><div class="p-zone">${esc(zoneName(zoneOn(r, S.vDate)))}${lblHtml(getZone(zoneOn(r, S.vDate)), slotOn(r, S.vDate), 'plbl')}</div>
-      <p class="p-st"><span class="status st-perm">ช่องประจำ ระยะยาว</span> ${tagOf(getZone(r.zone), r.slot) === 'exec' ? '<span class="status st-exec">ผู้บริหาร</span>' : ''}</p>
+      <p class="p-st"><span class="status st-perm">${r.fromQueue ? 'จองช่องจากคิวรอ' : 'ช่องประจำ ระยะยาว'}</span> ${tagOf(getZone(r.zone), r.slot) === 'exec' ? '<span class="status st-exec">ผู้บริหาร</span>' : ''}</p>
       <dl><dt>ชื่อ</dt><dd>${esc(r.name)}</dd><dt>ทะเบียน</dt><dd>${esc(r.plate)}</dd>${isGuard ? '' : `<dt>รหัส</dt><dd>${esc(r.empId)}</dd>`}
       ${isGuard ? '' : `<dt>ฝ่าย / แผนก</dt><dd>${esc([...new Set([r.division, r.dept].filter(Boolean))].join(' / ') || '—')}</dd>`}</dl>${planBox(getZone(zoneOn(r, S.vDate)), slotOn(r, S.vDate), S.vDate)}
-      <div class="p-actions"><button class="btn pri" data-act="edit-perm" data-id="${esc(r.id)}">แก้ไข</button><button class="btn ghost" data-act="toggle-perm" data-id="${esc(r.id)}">คืนช่อง</button>${histBtn('perm', r.id)}</div>
-      <p class="p-upd">แก้ไขล่าสุด ${fmtTs(r.updatedAt)}${r.updatedBy ? ' · ' + esc(r.updatedBy) : ''}</p>`;
+      ${r.fromQueue ? `<div class="p-actions"><button class="btn pri" data-act="q-edit" data-id="${esc(r.qid)}">แก้ไขในรอคิว</button></div><p class="p-upd">ระบบจะลงทะเบียนเป็นช่องประจำเมื่อถึงวันเริ่มใช้ช่อง</p>` : `<div class="p-actions"><button class="btn pri" data-act="edit-perm" data-id="${esc(r.id)}">แก้ไข</button><button class="btn ghost" data-act="toggle-perm" data-id="${esc(r.id)}">คืนช่อง</button>${histBtn('perm', r.id)}</div>
+      <p class="p-upd">แก้ไขล่าสุด ${fmtTs(r.updatedAt)}${r.updatedBy ? ' · ' + esc(r.updatedBy) : ''}</p>`}`;
     return;
   }
   if (sel && sel.temp) {
@@ -1250,7 +1252,7 @@ async function askInspector(force, d = S.cDate, sh = S.cShift, opt = {}) {
 const CK_TXT = { ok: 'มีรถ ทะเบียนตรง', wrong: 'ทะเบียนไม่ตรง', none: 'ไม่มีรถจอด' };
 const ckLabel = (r, owned) => !r ? 'ยังไม่ตรวจ' : owned ? CK_TXT[r] : r === 'none' ? 'ว่าง' : 'มีรถอื่นจอด';
 function expectedAt(z, sl, date) {   // ใครควรจอดช่องนี้ในวันนั้น
-  const p = db.permanent.find(x => zoneOn(x, date) === z.id && permOn(x, date) && normSlot(slotOn(x, date)) === normSlot(sl));
+  const p = permAt(date).find(x => zoneOn(x, date) === z.id && permOn(x, date) && normSlot(slotOn(x, date)) === normSlot(sl));
   if (p) return { name: p.name, plate: p.plate, kind: 'perm', id: p.id };
   const t = db.temp.filter(x => !x.cancelled && x.zone === z.id && onDay(x, date) && normSlot(x.slot) === normSlot(sl)).sort((a, b) => a.from.localeCompare(b.from));
   if (t.length) return { name: t.map(x => x.name).join(', '), plate: t.map(x => x.plate).join(', '), kind: 'temp', time: t.map(x => `${x.from}–${x.to}`).join(', ') };
