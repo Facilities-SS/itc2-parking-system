@@ -1081,3 +1081,15 @@ button:disabled,[disabled]{cursor:not-allowed}
 .bseg{display:inline-flex;gap:2px;padding:3px;background:var(--paper2);border:1px solid var(--line);border-radius:10px}
 .bseg button{border:0;background:none;padding:6px 12px;border-radius:7px;font-weight:600;font-size:.88rem;color:var(--muted);cursor:pointer}
 .bseg button[aria-selected=true]{background:var(--paper);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+
+.cal{border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--paper);max-width:340px}
+.cal-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.cal-h button{border:0;background:var(--paper2);width:32px;height:32px;border-radius:8px;font-size:1.2rem;cursor:pointer}
+.cal-g{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
+.cal-g i{font-style:normal;font-size:.75rem;color:var(--muted);padding:3px 0}
+.cal-g button{border:0;background:none;height:36px;border-radius:8px;font-weight:600;cursor:pointer;color:var(--ink)}
+.cal-g button:hover:not(:disabled){background:var(--paper2)}
+.cal-g button.td{box-shadow:inset 0 0 0 1.5px #9FB6D6}
+.cal-g button.on{background:#2F6FD6;color:#fff}
+.cal-g button:disabled{color:#C3C9D2;cursor:default}
+#bMode{flex-wrap:wrap}

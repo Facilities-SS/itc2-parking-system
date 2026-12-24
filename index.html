@@ -221,9 +221,11 @@
       <label class="f g-temp"><span>ประเภทผู้จอด</span><select id="bKind"></select></label>
       <div class="f span2 g-temp" id="bExecMode" hidden><span>ข้อมูลผู้บริหาร</span><div class="bseg" role="tablist"><button type="button" role="tab" data-act="exec-mode" data-m="pick" aria-selected="true">เลือกจากทะเบียนรถ PILOT</button><button type="button" role="tab" data-act="exec-mode" data-m="type" aria-selected="false">พิมพ์เอง</button></div></div>
       <label class="f span2 g-temp" id="bExecWrap" hidden><span>ผู้บริหาร (ทะเบียนรถ PILOT)</span><select id="bExec"></select><span class="muted" id="bExecHint" style="font-weight:500;font-size:.82rem"></span></label>
-      <label class="f g-temp"><span>วันที่เริ่ม</span><input id="bDate" type="date" required></label>
-      <label class="f g-temp"><span id="bDateToLbl">ถึงวันที่ <small class="muted">(ถ้าจองหลายวัน)</small></span><input id="bDateTo" type="date"></label>
-      <div class="f span2 g-temp"><span>จำนวนวัน</span>
+      <div class="f span2 g-temp" id="bModeRow"><span>รูปแบบการจอง</span><div class="bseg" id="bMode" role="tablist"><button type="button" role="tab" data-act="bmode" data-m="one" aria-selected="true">วันเดียว</button><button type="button" role="tab" data-act="bmode" data-m="range" aria-selected="false">ต่อเนื่องหลายวัน</button><button type="button" role="tab" data-act="bmode" data-m="week" aria-selected="false">ซ้ำทุกสัปดาห์</button><button type="button" role="tab" data-act="bmode" data-m="pick" aria-selected="false">เลือกวันเอง</button></div></div>
+      <label class="f g-temp" id="bDate_w"><span id="bDateLbl">วันที่</span><input id="bDate" type="date" required></label>
+      <label class="f g-temp" id="bDateTo_w" hidden><span id="bDateToLbl">ถึงวันที่</span><input id="bDateTo" type="date"></label>
+      <div class="f span2 g-temp" id="bCalWrap" hidden><span>เลือกวันที่ <small class="muted">(แตะเพื่อเลือก/ยกเลิก)</small></span><div class="cal" id="bCal"></div></div>
+      <div class="f span2 g-temp" id="bDpickWrap" hidden><span>จำนวนวัน</span>
         <div class="tpick dpick" role="group" aria-label="เลือกจำนวนวันเร็ว">
           <button type="button" data-act="dpick" data-d="0">วันเดียว</button>
           <button type="button" data-act="dpick" data-d="6">1 สัปดาห์</button>
@@ -231,8 +233,8 @@
           <button type="button" data-act="dpick" data-m="3">3 เดือน</button>
           <button type="button" data-act="dpick" data-m="6">6 เดือน</button>
         </div></div>
-      <div class="f span2 g-temp"><span>จองซ้ำทุกสัปดาห์ <small class="muted">(เลือกวัน ถ้าจองประจำบางวัน เช่น ทุกศุกร์-เสาร์)</small></span>
-        <div class="wpick" role="group" aria-label="เลือกวันที่จองซ้ำทุกสัปดาห์"><button type="button" data-act="wpick" data-w="1" aria-pressed="false">จ.</button><button type="button" data-act="wpick" data-w="2" aria-pressed="false">อ.</button><button type="button" data-act="wpick" data-w="3" aria-pressed="false">พ.</button><button type="button" data-act="wpick" data-w="4" aria-pressed="false">พฤ.</button><button type="button" data-act="wpick" data-w="5" aria-pressed="false">ศ.</button><button type="button" data-act="wpick" data-w="6" aria-pressed="false">ส.</button><button type="button" data-act="wpick" data-w="0" aria-pressed="false">อา.</button></div><small class="muted" id="bDays"></small></div>
+      <div class="f span2 g-temp" id="bWpickWrap" hidden><span>วันที่จองซ้ำ <small class="muted">(เลือกได้หลายวัน เช่น ศุกร์-เสาร์)</small></span>
+        <div class="wpick" role="group" aria-label="เลือกวันที่จองซ้ำทุกสัปดาห์"><button type="button" data-act="wpick" data-w="1" aria-pressed="false">จ.</button><button type="button" data-act="wpick" data-w="2" aria-pressed="false">อ.</button><button type="button" data-act="wpick" data-w="3" aria-pressed="false">พ.</button><button type="button" data-act="wpick" data-w="4" aria-pressed="false">พฤ.</button><button type="button" data-act="wpick" data-w="5" aria-pressed="false">ศ.</button><button type="button" data-act="wpick" data-w="6" aria-pressed="false">ส.</button><button type="button" data-act="wpick" data-w="0" aria-pressed="false">อา.</button></div><label class="f" id="bNthWrap" hidden style="margin-top:8px"><span>รอบในเดือน <small class="muted">(เช่น พฤหัสบดีที่ 3 ของเดือน)</small></span><select id="bNth"><option value="0">ทุกสัปดาห์</option><option value="1">สัปดาห์ที่ 1 ของเดือน</option><option value="2">สัปดาห์ที่ 2 ของเดือน</option><option value="3">สัปดาห์ที่ 3 ของเดือน</option><option value="4">สัปดาห์ที่ 4 ของเดือน</option><option value="5">สัปดาห์สุดท้ายของเดือน</option></select></label><small class="muted" id="bDays"></small></div>
       <label class="f g-temp"><span>เวลาที่ขอเข้า</span><input id="bFrom" type="time" required></label>
       <label class="f g-temp"><span>เวลาที่ขอออก</span><input id="bTo" type="time" required></label>
       <div class="f span2 g-temp"><span>ช่วงเวลาที่ขอใช้ (แตะเพื่อเลือกเร็ว หรือพิมพ์เวลาเองด้านบน)</span>

@@ -186,14 +186,19 @@ function touch(r, a, extra) { const n = Date.now(); r.updatedAt = n; r.updatedBy
 const MAX_DAYS = 186;   // จองต่อเนื่องได้สูงสุดประมาณ 6 เดือน
 /* จองซ้ำทุกสัปดาห์: wd = [เลขวัน 0=อา ... 6=ส] จองเฉพาะวันนั้นๆ ตั้งแต่ date ถึง dateTo (ไม่มี dateTo = ไม่มีกำหนดสิ้นสุด) */
 const OPEN_END = '9999-12-31', WD_S = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'], WD_L = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
-const isRep = t => !!t && Array.isArray(t.wd) && t.wd.length > 0 && t.wd.length < 7;
+const isPick = t => !!t && Array.isArray(t.dates) && t.dates.length > 1;   /* dates = เลือกวันเองจากปฏิทิน (date = วันแรก, dateTo = วันสุดท้าย) */
+const isRep = t => isPick(t) || (!!t && Array.isArray(t.wd) && t.wd.length > 0 && t.wd.length < 7);
 const dow = d => toD(d).getUTCDay();
-const wdTxt = t => { const w = [...t.wd].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)); return 'ทุกวัน' + w.map(i => WD_L[i]).join(' '); };
+/* nth = จองเฉพาะ "สัปดาห์ที่ N ของเดือน" (1-4) หรือ 5 = สัปดาห์สุดท้ายของเดือน ใช้ร่วมกับ wd เช่น wd=[4], nth=3 = ทุกวันพฤหัสบดีที่ 3 ของเดือน */
+const NTH_T = { 1: 'ที่ 1', 2: 'ที่ 2', 3: 'ที่ 3', 4: 'ที่ 4', 5: 'สุดท้าย' };
+const nthHit = (n, d) => !n || (n === 5 ? addDays(d, 7).slice(5, 7) !== d.slice(5, 7) : Math.ceil(+d.slice(8, 10) / 7) === n);
+const wdTxt = t => { if (isPick(t)) return `เลือกวัน ${t.dates.length} วัน`;
+  const w = [...t.wd].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)); return 'ทุกวัน' + w.map(i => WD_L[i]).join(' ') + (t.nth ? (t.nth === 5 ? 'สุดท้ายของเดือน' : NTH_T[t.nth] + ' ของเดือน') : ''); };
 const dEnd = t => t.dateTo && t.dateTo > t.date ? t.dateTo : isRep(t) ? OPEN_END : t.date;
 const isOpen = t => dEnd(t) === OPEN_END;
 const isMulti = t => dEnd(t) !== t.date;
-const onDay = (t, d) => t.date <= d && d <= dEnd(t) && (!isRep(t) || t.wd.includes(dow(d)));
-const nextDay = (t, from) => { let d = from && from > t.date ? from : t.date; for (let i = 0; i < 8; i++, d = addDays(d, 1)) { if (d > dEnd(t)) break; if (onDay(t, d)) return d; } return ''; };
+const onDay = (t, d) => t.date <= d && d <= dEnd(t) && (!isRep(t) || (isPick(t) ? t.dates.includes(d) : t.wd.includes(dow(d)) && nthHit(t.nth, d)));
+const nextDay = (t, from) => { if (isPick(t)) return t.dates.find(x => x >= (from && from > t.date ? from : t.date)) || ''; let d = from && from > t.date ? from : t.date; for (let i = 0; i < (t.nth ? 40 : 8); i++, d = addDays(d, 1)) { if (d > dEnd(t)) break; if (onDay(t, d)) return d; } return ''; };
 /* ช่องประจำตั้งล่วงหน้า: endDate = วันสุดท้ายที่ใช้ช่อง (เลยวันนั้นคืนช่องเอง), move = { slot, date } ย้ายไปช่องใหม่ตั้งแต่ date */
 const permEnd = p => p.endDate || OPEN_END;
 const permOn = (p, d) => !!p.active && d <= permEnd(p);
@@ -204,13 +209,13 @@ const zoneOn = (p, d) => hasMove(p) && d >= p.move.date ? moveZone(p) : p.zone;
 const permSegs = p => { const e = permEnd(p); if (!hasMove(p)) return [{ z: p.zone, s: p.slot, a: '0000-01-01', b: e }]; const pre = addDays(p.move.date, -1); return [{ z: p.zone, s: p.slot, a: '0000-01-01', b: pre < e ? pre : e }, { z: moveZone(p), s: p.move.slot, a: p.move.date, b: e }].filter(x => x.a <= x.b); };
 const segHit = (x, y, from) => { const a = [x.a, y.a, from].sort().pop(), b = x.b < y.b ? x.b : y.b; return a <= b; };
 const dShort = d => { const [, m, dd] = d.split('-').map(Number); return `${dd} ${TH_MON[m - 1]}`; };
-const lastDay = t => { if (!isRep(t) || isOpen(t)) return dEnd(t); let d = dEnd(t); for (let i = 0; i < 7; i++, d = addDays(d, -1)) if (onDay(t, d)) return d; return t.date; };
+const lastDay = t => { if (!isRep(t) || isOpen(t)) return dEnd(t); let d = dEnd(t); for (let i = 0; i < (t.nth ? 40 : 7); i++, d = addDays(d, -1)) if (onDay(t, d)) return d; return t.date; };
 const spanDays = (a, b) => a.date <= dEnd(b) && b.date <= dEnd(a);
 const dayCount = t => Math.round((toD(dEnd(t)) - toD(t.date)) / 864e5) + 1;
 const daysOf = (t, from) => { const out = []; let d = from && from > t.date ? from : t.date; const e = dEnd(t); for (let i = 0; d <= e && out.length < MAX_DAYS + 1 && i < 1500; i++) { if (onDay(t, d)) out.push(d); d = addDays(d, 1); } return out; };
 const focusDate = t => isRep(t) ? (nextDay(t, today()) || nextDay(t) || t.date) : t.date < today() && dEnd(t) >= today() ? today() : t.date;   // วันที่ใช้แสดงในผัง
-const fmtRange = t => isRep(t) ? `${wdTxt(t)} ตั้งแต่ ${fmtDate(nextDay(t) || t.date)} ${isOpen(t) ? '(ไม่มีกำหนดสิ้นสุด)' : 'ถึง ' + fmtDate(dEnd(t))}` : isMulti(t) ? `${fmtDate(t.date)} – ${fmtDate(dEnd(t))} (${dayCount(t)} วัน)` : fmtDate(t.date);
-const repBadge = t => `ประจำ${wdTxt(t)}${isOpen(t) ? '' : ' ถึง ' + fmtDate(dEnd(t))}`;
+const fmtRange = t => isPick(t) ? `${t.dates.length} วัน: ${t.dates.map(dShort).join(', ')}` : isRep(t) ? `${wdTxt(t)} ตั้งแต่ ${fmtDate(nextDay(t) || t.date)} ${isOpen(t) ? '(ไม่มีกำหนดสิ้นสุด)' : 'ถึง ' + fmtDate(dEnd(t))}` : isMulti(t) ? `${fmtDate(t.date)} – ${fmtDate(dEnd(t))} (${dayCount(t)} วัน)` : fmtDate(t.date);
+const repBadge = t => isPick(t) ? `เลือก ${t.dates.length} วัน ถึง ${fmtDate(dEnd(t))}` : `ประจำ${wdTxt(t)}${isOpen(t) ? '' : ' ถึง ' + fmtDate(dEnd(t))}`;
 function tStatus(t) {
   if (t.cancelled) return 'cancelled';
   const d = today(), n = nowHM(), e = lastDay(t);
@@ -327,7 +332,7 @@ function competitorsTemp(rec, day, lockE, rangeE) {   // รายการช�
   const list = db.temp.filter(t => t.id !== rec.id && t.zone === rec.zone && onDay(t, day) && isLiveOn(t, day)).map(t => ({ id: t.id, s: t.slot || '', f: t.from, t: t.to, name: t.name }));
   const add = (id, v) => { if (id !== rec.id && !list.some(x => x.id === id) && validEntry(id, v, 'temp')) list.push({ id, s: v.s || '', f: v.f, t: v.t, name: 'ผู้ใช้อื่น (เพิ่งบันทึก)' }); };
   if (lockE) Object.entries(lockE).forEach(([id, v]) => add(id, v));
-  if (rangeE) Object.entries(rangeE).forEach(([id, v]) => { if (v.d1 <= day && day <= v.d2 && (!Array.isArray(v.w) || v.w.includes(dow(day)))) add(id, v); });
+  if (rangeE) Object.entries(rangeE).forEach(([id, v]) => { if (v.d1 <= day && day <= v.d2 && (Array.isArray(v.ds) ? v.ds.includes(day) : (!Array.isArray(v.w) || (v.w.includes(dow(day)) && nthHit(v.n, day))))) add(id, v); });
   return list;
 }
 function permHolders(zid, lockE, exceptId) {
@@ -410,7 +415,7 @@ async function saveTemp(rec, old) {
       const e2 = checkTemp(rec, tEs, lockEntries(pS), lockEntries(rS)); if (e2) throw new UserErr(e2);
       if (live) {
         const v = { s: rec.slot || '', f: rec.from, t: rec.to, at: Date.now() };
-        if (multi) tx.set(rRef, { e: { [rec.id]: { ...v, d1: rec.date, d2: dEnd(rec), ...(isRep(rec) ? { w: rec.wd } : {}) } } }, { merge: true });
+        if (multi) tx.set(rRef, { e: { [rec.id]: { ...v, d1: rec.date, d2: dEnd(rec), ...(isPick(rec) ? { ds: rec.dates } : isRep(rec) ? { w: rec.wd, ...(rec.nth ? { n: rec.nth } : {}) } : {}) } } }, { merge: true });
         else tx.set(dRefs[0][1], { e: { [rec.id]: v } }, { merge: true });
       }
       tx.set(col.doc(rec.id), toDoc('temp', rec));
@@ -450,7 +455,7 @@ async function savePerm(rec, old) {
 async function rebuildLocks() {   // สร้างดัชนีใหม่ทั้งหมดจากข้อมูลจริง (หลังนำเข้า/กู้คืน)
   if (!fs) return;
   const want = new Map();
-  db.temp.filter(isLive).forEach(t => { const k = lockOf(t); if (!want.has(k)) want.set(k, { e: {} }); want.get(k).e[t.id] = { s: t.slot || '', f: t.from, t: t.to, at: t.updatedAt || Date.now(), ...(isMulti(t) ? { d1: t.date, d2: dEnd(t), ...(isRep(t) ? { w: t.wd } : {}) } : {}) }; });
+  db.temp.filter(isLive).forEach(t => { const k = lockOf(t); if (!want.has(k)) want.set(k, { e: {} }); want.get(k).e[t.id] = { s: t.slot || '', f: t.from, t: t.to, at: t.updatedAt || Date.now(), ...(isMulti(t) ? { d1: t.date, d2: dEnd(t), ...(isPick(t) ? { ds: t.dates } : isRep(t) ? { w: t.wd, ...(t.nth ? { n: t.nth } : {}) } : {}) } : {}) }; });
   db.permanent.filter(p => p.active).forEach(p => new Set([p.zone, moveZone(p)]).forEach(zz => { const k = lockP(zz); if (!want.has(k)) want.set(k, { e: {} }); want.get(k).e[p.id] = { s: p.slot, at: p.updatedAt || Date.now(), g: permSegs(p) }; }));
   const cur = await locks.get(); const ops = [];
   cur.forEach(d => { if (!want.has(d.id)) ops.push(b => b.delete(d.ref)); });
@@ -918,7 +923,8 @@ function gotoRec(k, id) {
 }
 
 /* ---------- แผ่นฟอร์มจอง ---------- */
-let bType = 'temp', bEdit = null, sheetWd = [], sheetMove = '', sheetMoveZone = '';
+let sheetMode = 'one', sheetDates = [], calMonth = '';
+let bType = 'temp', bEdit = null, sheetWd = [], sheetNth = 0, sheetMove = '', sheetMoveZone = '';
 let execMode = 'pick';
 function syncExecPick() {
   const w = $('bExecWrap'); if (!w) return;
@@ -947,7 +953,8 @@ function openSheet(o = {}) {
   $('bKind').innerHTML = KINDS.concat(VIP_KIND).map(k => `<option>${esc(k)}</option>`).join('');
   $('bKind').value = r && r.kind ? r.kind : KINDS[0];
   $('bDate').value = r && r.date ? r.date : (o.date || S.vDate); $('bDate').min = r ? '' : today();
-  sheetWd = r && isRep(r) ? [...r.wd] : []; $('bDateTo').value = r && isMulti(r) && !isOpen(r) ? dEnd(r) : ''; $('bDateTo').min = $('bDate').value;
+  sheetMode = !r ? 'one' : isPick(r) ? 'pick' : isRep(r) ? 'week' : isMulti(r) ? 'range' : 'one'; sheetDates = isPick(r) ? [...r.dates] : []; calMonth = ((sheetDates[0] || (r && r.date) || o.date || S.vDate || today())).slice(0, 7);
+  sheetWd = r && isRep(r) && !isPick(r) ? [...r.wd] : []; sheetNth = r && isRep(r) && !isPick(r) && r.nth ? r.nth : 0; $('bDateTo').value = r && isMulti(r) && !isOpen(r) ? dEnd(r) : ''; $('bDateTo').min = $('bDate').value;
   $('bFrom').value = r && r.from ? r.from : (o.from || S.vFrom); $('bTo').value = r && r.to ? r.to : (o.to || S.vTo);
   $('bNote').value = r ? (r.note || '') : '';
   $('bEnd').value = r && r.endDate ? r.endDate : ''; $('bMoveDate').value = r && hasMove(r) ? r.move.date : ''; sheetMove = r && hasMove(r) ? r.move.slot : ''; sheetMoveZone = r && hasMove(r) ? moveZone(r) : ''; $('bEnd').min = $('bMoveDate').min = addDays(today(), 1);
@@ -981,9 +988,29 @@ function dpickTo(b, d0) {   // วันสุดท้ายของปุ่�
   if (b.dataset.d) return addDays(d0, +b.dataset.d);
   const dt = toD(d0); dt.setUTCMonth(dt.getUTCMonth() + (+b.dataset.m)); return addDays(new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(dt), -1);
 }
-function sheetRange() {   // ช่วงวันที่ในฟอร์ม { date, dateTo }
-  const date = $('bDate').value, to = $('bDateTo').value;
-  return { date, dateTo: to && to > date ? to : '', ...(sheetWd.length && sheetWd.length < 7 ? { wd: [...sheetWd] } : {}) };
+function sheetRange() {   // ช่วงวันที่ในฟอร์ม ตามรูปแบบการจองที่เลือก
+  const m = sheetMode, to = $('bDateTo').value;
+  if (m === 'pick') { const ds = [...new Set(sheetDates)].sort(); return ds.length > 1 ? { date: ds[0], dateTo: ds[ds.length - 1], dates: ds } : { date: ds[0] || $('bDate').value, dateTo: '' }; }
+  const date = $('bDate').value;
+  if (m === 'one') return { date, dateTo: '' };
+  return { date, dateTo: to && to > date ? to : '', ...(m === 'week' && sheetWd.length && sheetWd.length < 7 ? { wd: [...sheetWd], ...(sheetNth ? { nth: sheetNth } : {}) } : {}) };
+}
+function syncMode() {
+  const m = sheetMode, perm = bType === 'perm';
+  const vis = (id, on) => { const e = $(id); if (e) e.hidden = !on; };
+  vis('bModeRow', !perm); vis('bDateTo_w', m === 'range' || m === 'week'); vis('bDpickWrap', m === 'range'); vis('bWpickWrap', m === 'week'); vis('bNthWrap', m === 'week'); vis('bCalWrap', m === 'pick'); vis('bDate_w', m !== 'pick');
+  document.querySelectorAll('#bMode [data-m]').forEach(x => x.setAttribute('aria-selected', x.dataset.m === m));
+  $('bDateLbl').textContent = m === 'one' ? 'วันที่' : 'วันที่เริ่ม';
+  $('bDateToLbl').innerHTML = m === 'week' ? 'ถึงวันที่ <small class="muted">(ไม่ใส่ = ไม่มีกำหนด)</small>' : 'ถึงวันที่';
+  if (m === 'pick') { sheetDates = sheetDates.filter(d => d >= today() || (bEdit && bEdit.dates && bEdit.dates.includes(d))); if (sheetDates.length) $('bDate').value = [...sheetDates].sort()[0]; renderCal(); }
+  if (m !== 'week') $('bNth').value = '0';
+}
+function renderCal() {
+  const el = $('bCal'); if (!el) return;
+  const [y, mo] = calMonth.split('-').map(Number), first = `${calMonth}-01`, pad = dow(first), set = new Set(sheetDates);
+  let h = `<div class="cal-h"><button type="button" data-act="cal-nav" data-n="-1" aria-label="เดือนก่อน">‹</button><b>${TH_MON[mo - 1]} ${y + 543}</b><button type="button" data-act="cal-nav" data-n="1" aria-label="เดือนถัดไป">›</button></div><div class="cal-g">${['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'].map(x => `<i>${x}</i>`).join('')}${'<span></span>'.repeat(pad)}`;
+  for (let d = first; d.slice(0, 7) === calMonth; d = addDays(d, 1)) h += `<button type="button" data-act="cal-day" data-d="${d}" class="${set.has(d) ? 'on' : ''}${d === today() ? ' td' : ''}"${d < today() && !set.has(d) ? ' disabled' : ''}>${+d.slice(8)}</button>`;
+  el.innerHTML = h + '</div>';
 }
 // ช่องที่ว่างทุกวันในช่วงที่เลือก
 function freeSlotsRange(z, rg, from, to, exceptId) {
@@ -999,10 +1026,11 @@ function refreshSheetSlots() {
   const z = getZone($('bZone').value), perm = bType === 'perm', id = $('bId').value;
   const rg = sheetRange(), date = rg.date, from = $('bFrom').value, to = $('bTo').value;
   $('bDateTo').min = date || today();
+  syncMode();
   const rep = isRep(rg), multi = !!rg.dateTo || rep, nd = rg.dateTo && !rep ? dayCount(rg) : 1;
   document.querySelectorAll('.wpick button').forEach(x => x.setAttribute('aria-pressed', sheetWd.includes(+x.dataset.w)));
-  $('bDateToLbl').innerHTML = rep ? 'ถึงวันที่ <small class="muted">(ไม่ใส่ = ไม่มีกำหนดสิ้นสุด)</small>' : 'ถึงวันที่ <small class="muted">(ถ้าจองหลายวัน)</small>';
-  $('bDays').textContent = rep ? `จอง${wdTxt(rg)} เวลา ${from || '--:--'}–${to || '--:--'} น. ตั้งแต่ ${fmtDate(nextDay(rg) || date)} ${rg.dateTo ? 'ถึง ' + fmtDate(rg.dateTo) : 'ไม่มีกำหนดสิ้นสุด'}` : rg.dateTo ? `รวม ${nd} วัน ${fmtDate(date)} – ${fmtDate(rg.dateTo)} เวลา ${from || '--:--'}–${to || '--:--'} น. ทุกวัน${nd > MAX_DAYS ? ` (เกิน ${MAX_DAYS} วัน)` : ''}` : 'วันเดียว';
+  $('bNth').value = String(sheetNth);
+  { const n = rep ? daysOf(rg).length : nd; $('bDays').textContent = sheetMode === 'pick' ? (sheetDates.length ? `เลือกแล้ว ${sheetDates.length} วัน` : 'แตะวันที่ในปฏิทินเพื่อเลือก (เลือกได้หลายวัน)') : sheetMode === 'week' ? (sheetWd.length ? `${wdTxt(rg)} · ${rg.dateTo ? 'รวม ' + n + ' ครั้ง' : 'ไม่มีกำหนดสิ้นสุด'}` : 'เลือกวันในสัปดาห์') : sheetMode === 'range' ? (rg.dateTo ? `รวม ${nd} วัน${nd > MAX_DAYS ? ` (เกิน ${MAX_DAYS} วัน)` : ''}` : 'ระบุวันสุดท้าย') : ''; }
   document.querySelectorAll('.dpick button').forEach(x => x.classList.toggle('on', x.dataset.d === '0' ? !multi : rg.dateTo && rg.dateTo === dpickTo(x, date)));
   const cur = sheetSlot;
   $('bSlotWrap').hidden = !!(z && z.free);
@@ -1090,10 +1118,14 @@ async function submitSheet(e) {
       const pend = $('bPlateW').checked, rec = { ...(old || {}), id: id || uid(), name: $('bName').value.trim(), plate: pend ? PLATE_WAIT : fmtPlates($('bPlate').value), zone: $('bZone').value, slot: z && z.free ? '' : $('bSlot').value,
         date: $('bDate').value, from: $('bFrom').value, to: $('bTo').value, kind: $('bKind').value, note: $('bNote').value.trim(), cancelled: old ? !!old.cancelled : false };
       if (pend) rec.platePending = true; else delete rec.platePending;
-      const srg = sheetRange(); if (srg.dateTo) rec.dateTo = srg.dateTo; else delete rec.dateTo; if (srg.wd) rec.wd = srg.wd; else delete rec.wd; if (isRep(rec)) rec.date = nextDay(rec) || rec.date;
+      if (sheetMode === 'week' && !sheetWd.length) { show('เลือกวันในสัปดาห์อย่างน้อย 1 วัน'); return; }
+      if (sheetMode === 'pick' && !sheetDates.length) { show('แตะเลือกวันที่ในปฏิทินอย่างน้อย 1 วัน'); return; }
+      if (sheetMode === 'pick' && sheetDates.length > 60) { show('เลือกวันเองได้สูงสุด 60 วัน'); return; }
+      if (sheetMode === 'range' && !sheetRange().dateTo) { show('ระบุวันสุดท้าย (ถึงวันที่)'); return; }
+      const srg = sheetRange(); if (srg.dates) rec.dates = srg.dates; else delete rec.dates; if (srg.dateTo) rec.dateTo = srg.dateTo; else delete rec.dateTo; if (srg.wd) rec.wd = srg.wd; else delete rec.wd; if (srg.nth) rec.nth = srg.nth; else delete rec.nth; if (isRep(rec)) rec.date = nextDay(rec) || rec.date;
       if (z && isPermZone(z) && !VIP_OK.includes(rec.kind)) rec.kind = VIP_KIND;
       if (!old && rec.date < today()) throw new UserErr('เลือกวันที่ย้อนหลังไม่ได้');
-      if ($('bDateTo').value && $('bDateTo').value < rec.date) throw new UserErr('วันสุดท้ายต้องไม่ก่อนวันเริ่ม');
+      if ((sheetMode === 'range' || sheetMode === 'week') && $('bDateTo').value && $('bDateTo').value < rec.date) throw new UserErr('วันสุดท้ายต้องไม่ก่อนวันเริ่ม');
       if (!isRep(rec) && dayCount(rec) > MAX_DAYS) throw new UserErr(`จองต่อเนื่องได้สูงสุด ${MAX_DAYS} วัน (ประมาณ 6 เดือน)`);
       const e = lastDay(rec);
       if ((!old || old.date !== rec.date || lastDay(old) !== e || old.to !== rec.to) && (e < today() || (e === today() && rec.to && rec.to <= nowHM()))) throw new UserErr('เวลาออกผ่านไปแล้ว เลือกเวลาออกที่ยังไม่ถึง หรือเลือกวันอื่น');
@@ -2541,9 +2573,12 @@ async function act(b) {
     case 'new-temp': return openSheet({ type: 'temp', zone: S.tab === 'today' && S.tZone ? S.tZone : undefined, date: S.tab === 'today' ? S.tDate : S.vDate, from: S.tab === 'today' ? '08:00' : S.vFrom, to: S.tab === 'today' ? '17:00' : S.vTo });
     case 'new-perm-or-temp': if (S.dtab === 'queue') return editQueue(); if (S.dtab === 'reg') return editReg(); if (S.dtab === 'chk') { S.cDate = today(); S.cSlot = null; return showTab('chk'); } return S.dtab === 'perm' ? openSheet({ type: 'perm' }) : openSheet({ type: 'temp', date: today(), from: '08:00', to: '17:00' });
     case 'close-sheet': return closeSheet();
-    case 'dpick': { const d0 = $('bDate').value || today(); $('bDateTo').value = b.dataset.d === '0' ? '' : dpickTo(b, d0); if (b.dataset.d === '0') sheetWd = []; return refreshSheetSlots(); }
+    case 'dpick': { const d0 = $('bDate').value || today(); $('bDateTo').value = b.dataset.d === '0' ? '' : dpickTo(b, d0); if (b.dataset.d === '0') { sheetWd = []; sheetNth = 0; } return refreshSheetSlots(); }
     case 'wpick': { const w = +b.dataset.w; sheetWd = sheetWd.includes(w) ? sheetWd.filter(x => x !== w) : sheetWd.concat(w); return refreshSheetSlots(); }
-    case 'wclear': { sheetWd = []; return refreshSheetSlots(); }
+    case 'bmode': { sheetMode = b.dataset.m; if (sheetMode === 'pick' && !sheetDates.length) calMonth = ($('bDate').value || today()).slice(0, 7); return refreshSheetSlots(); }
+    case 'cal-nav': { const [y, m] = calMonth.split('-').map(Number), dt = new Date(Date.UTC(y, m - 1 + (+b.dataset.n), 1)); calMonth = dt.toISOString().slice(0, 7); return renderCal(); }
+    case 'cal-day': { const d = b.dataset.d; sheetDates = sheetDates.includes(d) ? sheetDates.filter(x => x !== d) : sheetDates.concat(d); return refreshSheetSlots(); }
+    case 'wclear': { sheetWd = []; sheetNth = 0; return refreshSheetSlots(); }
     case 'copy-today': { const txt = todayText(); try { await navigator.clipboard.writeText(txt); toast('คัดลอกแล้ว วางใน LINE ส่ง รปภ. ได้เลย'); } catch (e) { openDialog({ title: 'คัดลอกข้อความ', body: `<textarea readonly style="width:100%;min-height:240px;font:inherit">${esc(txt)}</textarea>`, buttons: [{ label: 'ปิด', value: true, cls: 'pri' }] }); } return; }
     case 'tpick': {   // เลือกช่วงเวลาที่ขอใช้แบบเร็ว
       let f = b.dataset.f, t = b.dataset.t;
@@ -2845,6 +2880,7 @@ function bindEvents() {
     const t = e.target;
     if (t.id === 'bKind') { syncExecPick(); return; }
     if (t.id === 'bExec') { pickExec(); return; }
+    if (t.id === 'bNth') { sheetNth = +t.value || 0; refreshSheetSlots(); return; }
     if (t.id === 'bPlateW') { syncPlateW(); if (!t.checked) $('bPlate').focus(); return; }
     if (t.id === 'ctDate' || t.id === 'ctShift') { if (t.id === 'ctDate') { if (t.value && isSun(t.value)) { toast('นับเฉพาะวันจันทร์–เสาร์'); t.value = S.ctDate || today(); } S.ctDate = t.value; } else S.ctShift = t.value; const ae = document.activeElement; if (ae) ae.blur(); return renderLoft(); }
     if (t.dataset && t.dataset.qrank) return qMoveTo(t.dataset.qrank, (+t.value || 1) - 1);
