@@ -1093,3 +1093,13 @@ button:disabled,[disabled]{cursor:not-allowed}
 .cal-g button.on{background:#2F6FD6;color:#fff}
 .cal-g button:disabled{color:#C3C9D2;cursor:default}
 #bMode{flex-wrap:wrap}
+.st-vip2{background:#FBF3D9;color:#8A6A0A}
+
+.f:has(>.sug){position:relative}
+.sug{position:absolute;left:0;right:0;top:100%;z-index:30;margin-top:2px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 28px rgba(20,40,70,.18);max-height:300px;overflow:auto;padding:4px}
+.sug-h{font-size:.74rem;color:var(--muted);padding:6px 10px 4px}
+.sug-i{display:flex;justify-content:space-between;gap:10px;align-items:center;width:100%;border:0;background:none;text-align:left;padding:9px 10px;border-radius:8px;cursor:pointer;font:inherit}
+.sug-i:hover,.sug-i.on{background:#EAF1FC}
+.sug-i span{color:var(--muted);font-weight:600;white-space:nowrap}
+.sug mark{background:#FFE9A8;border-radius:3px;padding:0 1px}
+.sug-i em{font-style:normal;font-size:.72rem;background:var(--paper2);border-radius:6px;padding:1px 6px;margin-left:4px;color:var(--muted)}

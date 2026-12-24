@@ -215,12 +215,11 @@
     </div>
     <div class="picked" id="bPicked"></div>
     <div class="grid2">
-      <label class="f span2"><span id="bNameLbl">ชื่อ-นามสกุล / บริษัท</span><input id="bName" maxlength="80" required autocomplete="off"></label>
-      <label class="f"><span>ทะเบียนรถ</span><input id="bPlate" maxlength="90" required autocomplete="off" placeholder="เช่น 1กข 1234 · หลายคันคั่นด้วย ,"><span class="chkline g-temp"><input type="checkbox" id="bPlateW"> รอระบุทะเบียน (จองไว้ก่อน)</span></label>
+      <label class="f span2"><span id="bNameLbl">ชื่อ-นามสกุล / บริษัท</span><input id="bName" maxlength="80" required autocomplete="off"><div class="sug" id="bSugN" hidden></div></label>
+      <label class="f"><span>ทะเบียนรถ</span><input id="bPlate" maxlength="90" required autocomplete="off" placeholder="เช่น 1กข 1234 · หลายคันคั่นด้วย ,"><div class="sug" id="bSugP" hidden></div><span class="chkline g-temp"><input type="checkbox" id="bPlateW"> รอระบุทะเบียน (จองไว้ก่อน)</span></label>
       <label class="f"><span>สถานที่</span><select id="bZone" required></select></label>
       <label class="f g-temp"><span>ประเภทผู้จอด</span><select id="bKind"></select></label>
-      <div class="f span2 g-temp" id="bExecMode" hidden><span>ข้อมูลผู้บริหาร</span><div class="bseg" role="tablist"><button type="button" role="tab" data-act="exec-mode" data-m="pick" aria-selected="true">เลือกจากทะเบียนรถ PILOT</button><button type="button" role="tab" data-act="exec-mode" data-m="type" aria-selected="false">พิมพ์เอง</button></div></div>
-      <label class="f span2 g-temp" id="bExecWrap" hidden><span>ผู้บริหาร (ทะเบียนรถ PILOT)</span><select id="bExec"></select><span class="muted" id="bExecHint" style="font-weight:500;font-size:.82rem"></span></label>
+      <small class="muted span2 g-temp" id="bSugHint" hidden style="margin-top:-4px"></small>
       <div class="f span2 g-temp" id="bModeRow"><span>รูปแบบการจอง</span><div class="bseg" id="bMode" role="tablist"><button type="button" role="tab" data-act="bmode" data-m="one" aria-selected="true">วันเดียว</button><button type="button" role="tab" data-act="bmode" data-m="range" aria-selected="false">ต่อเนื่องหลายวัน</button><button type="button" role="tab" data-act="bmode" data-m="week" aria-selected="false">ซ้ำทุกสัปดาห์</button><button type="button" role="tab" data-act="bmode" data-m="pick" aria-selected="false">เลือกวันเอง</button></div></div>
       <label class="f g-temp" id="bDate_w"><span id="bDateLbl">วันที่</span><input id="bDate" type="date" required></label>
       <label class="f g-temp" id="bDateTo_w" hidden><span id="bDateToLbl">ถึงวันที่</span><input id="bDateTo" type="date"></label>

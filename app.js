@@ -925,29 +925,44 @@ function gotoRec(k, id) {
 /* ---------- แผ่นฟอร์มจอง ---------- */
 let sheetMode = 'one', sheetDates = [], calMonth = '';
 let bType = 'temp', bEdit = null, sheetWd = [], sheetNth = 0, sheetMove = '', sheetMoveZone = '';
-let execMode = 'pick';
-function syncExecPick() {
-  const w = $('bExecWrap'); if (!w) return;
-  const on = bType !== 'perm' && $('bKind').value === EXEC_KIND, pick = on && execMode === 'pick';
-  $('bExecMode').hidden = !on; w.hidden = !pick;
-  document.querySelectorAll('#bExecMode [data-m]').forEach(b => b.setAttribute('aria-selected', b.dataset.m === execMode));
-  $('bName').closest('label').hidden = pick; $('bPlate').closest('label').hidden = pick;   // โหมดเลือกจากทะเบียน: ซ่อนช่องพิมพ์ ไม่ให้ข้อมูลซ้ำ
-  $('bName').required = !pick; if (pick) { $('bPlate').required = false; } else syncPlateW();
-  if (!pick) return;
-  const list = db.reg.filter(r => r.role === 'exec' && regSt(r) !== 'exp').sort((a, b) => String(a.name).localeCompare(String(b.name), 'th'));
-  const cur = $('bExec').value;
-  $('bExec').innerHTML = `<option value="">${list.length ? '— เลือกทะเบียนรถผู้บริหาร —' : 'ยังไม่มีผู้บริหารในทะเบียนรถ PILOT'}</option>` + list.map(r => `<option value="${esc(r.id)}">${esc(r.plate)} · ${esc(r.name)}</option>`).join('');
-  $('bExec').value = list.some(r => r.id === cur) ? cur : '';
-  $('bExecHint').textContent = list.length ? 'ชื่อและทะเบียนจะดึงจากทะเบียนรถ PILOT อัตโนมัติ จากนั้นระบุวัน-เวลาเข้าจอด' : 'ยังไม่มีผู้บริหาร: กำหนดประเภท "ผู้บริหาร" ที่ ข้อมูล › ทะเบียนรถ PILOT หรือเลือก "พิมพ์เอง"';
+let execMode = 'type';
+/* พิมพ์ชื่อ/ทะเบียน แล้วระบบแนะนำจากทะเบียนรถ PILOT (เฉพาะประเภท ผู้บริหาร / ลูกค้า VIP) กดเลือกเพื่อเติมชื่อ+ทะเบียน */
+const sugRole = () => $('bKind').value === EXEC_KIND ? 'exec' : $('bKind').value === VIP_KIND ? 'vip' : '';
+let sugIdx = -1, sugList = [];
+function sugPool(role) {   // แหล่งข้อมูลแนะนำ: ผู้บริหาร/VIP = ทะเบียน PILOT ตามประเภท · ประเภทอื่น = ทะเบียน PILOT + ช่องประจำ + ประวัติจองเดิม
+  const seen = new Set(), out = [], add = (name, plate, src) => { const k = normPlate(plate); if (!name || !plate || plate === PLATE_WAIT || String(plate).includes(',') || seen.has(k)) return; seen.add(k); out.push({ name, plate, src }); };
+  db.reg.filter(r => regSt(r) !== 'exp' && (!role || r.role === role)).forEach(r => add(r.name, r.plate, role ? '' : 'ทะเบียน PILOT'));
+  if (!role) { db.permanent.filter(p => p.active).forEach(p => add(p.name, p.plate, 'ช่องประจำ')); [...db.temp].sort((x, y) => String(y.date).localeCompare(String(x.date))).forEach(t => add(t.name, t.plate, 'เคยจอง')); }
+  return out;
 }
-function pickExec() {
-  const r = db.reg.find(x => x.id === $('bExec').value);
-  $('bName').value = r ? r.name : ''; $('bPlateW').checked = false; $('bPlate').value = r ? r.plate : '';
+function syncExecPick() {
+  const role = bType !== 'perm' ? sugRole() : '', n = role ? sugPool(role).length : 0, lbl = role === 'exec' ? 'ผู้บริหาร' : 'ลูกค้า VIP';
+  $('bSugHint').hidden = bType === 'perm';
+  $('bSugHint').textContent = role ? (n ? `พิมพ์ชื่อหรือทะเบียน ระบบจะแนะนำจากทะเบียนรถ PILOT (${lbl} ${n} รายการ) แล้วกดเลือกได้ หรือพิมพ์เองก็ได้` : `ยังไม่มี${lbl}ในทะเบียนรถ PILOT พิมพ์เองได้เลย`) : 'พิมพ์ชื่อหรือทะเบียน ระบบจะแนะนำจากข้อมูลเดิม (ทะเบียน PILOT / ช่องประจำ / เคยจอง) แล้วกดเลือกได้';
+  hideSug();
+}
+function hideSug() { sugList = []; sugIdx = -1; ['bSugN', 'bSugP'].forEach(i => { const e = $(i); if (e) { e.hidden = true; e.innerHTML = ''; } }); }
+function showSug(inputId) {
+  if (bType === 'perm') return hideSug();
+  const role = sugRole(), box = $(inputId === 'bName' ? 'bSugN' : 'bSugP'), other = $(inputId === 'bName' ? 'bSugP' : 'bSugN'); other.hidden = true;
+  const val = $(inputId).value, tok = inputId === 'bPlate' ? val.split(',').pop().trim() : val.trim(), raw = tok.toLowerCase(), qp = normPlate(raw).toLowerCase();
+  if (!role && !raw) { box.hidden = true; box.innerHTML = ''; sugList = []; return; }
+  sugList = sugPool(role).filter(r => !raw || String(r.name).toLowerCase().includes(raw) || (qp && normPlate(r.plate).toLowerCase().includes(qp))).sort((x, y) => String(x.name).localeCompare(String(y.name), 'th')).slice(0, 8);
+  sugIdx = -1; if (!sugList.length) { box.hidden = true; box.innerHTML = ''; return; }
+  const mark = (t, q) => { t = String(t); const i = q ? t.toLowerCase().indexOf(q) : -1; return i < 0 ? esc(t) : esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + q.length)) + '</mark>' + esc(t.slice(i + q.length)); };
+  box.innerHTML = `<div class="sug-h">${role ? 'เชื่อมกับทะเบียนรถ PILOT' : 'แนะนำจากข้อมูลเดิม'} · กดเลือกเพื่อเติมชื่อและทะเบียน</div>` + sugList.map((r, i) => `<button type="button" class="sug-i" data-i="${i}"><b>${mark(r.name, inputId === 'bName' ? raw : '')}</b><span>${inputId === 'bPlate' && raw ? mark(r.plate, raw) : esc(r.plate)}${r.src ? ` <em>${esc(r.src)}</em>` : ''}</span></button>`).join('');
+  box.hidden = false;
+}
+function pickSug(i) {
+  const r = sugList[i]; if (!r) return;
+  const multi = $('bPlate').value.includes(',') && document.activeElement === $('bPlate');
+  if (multi) { const parts = $('bPlate').value.split(','); parts[parts.length - 1] = ' ' + r.plate; $('bPlate').value = parts.join(',').replace(/^\s+/, ''); hideSug(); refreshSheetSlots(); return; }
+  $('bName').value = r.name; $('bPlateW').checked = false; syncPlateW(); $('bPlate').value = r.plate; hideSug(); refreshSheetSlots();
 }
 function syncPlateW() { const w = $('bPlateW').checked && bType !== 'perm'; $('bPlate').disabled = w; $('bPlate').required = !w; if (w) $('bPlate').value = ''; $('bPlateW').parentElement.hidden = bType === 'perm'; }
 function openSheet(o = {}) {
   bEdit = o.edit || null; bType = o.type || 'temp';
-  const r = bEdit; execMode = r ? 'type' : (db.reg.some(x => x.role === 'exec') ? 'pick' : 'type');
+  const r = bEdit;
   $('bId').value = r ? r.id : '';
   $('bName').value = r ? r.name : ''; $('bPlate').value = r && !r.platePending ? r.plate : ''; $('bPlateW').checked = !!(r && r.platePending); syncPlateW();
   $('bKind').innerHTML = KINDS.concat(VIP_KIND).map(k => `<option>${esc(k)}</option>`).join('');
@@ -1114,7 +1129,6 @@ async function submitSheet(e) {
     } else {
       if (isGuard) { const c = curShift(), v = $('bBy').value.trim().replace(/\s+/g, ' '); if (!v) { show('กรุณาใส่ชื่อ รปภ. ผู้บันทึก'); $('bBy').focus(); return; } setInspector(v, c.date, c.sh); }
       const old = id ? db.temp.find(t => t.id === id) : null, z = getZone($('bZone').value);
-      if ($('bKind').value === EXEC_KIND && !$('bExecWrap').hidden && !$('bExec').value) { show('เลือกผู้บริหารจากทะเบียนรถ PILOT หรือเลือก "พิมพ์เอง"'); return; }
       const pend = $('bPlateW').checked, rec = { ...(old || {}), id: id || uid(), name: $('bName').value.trim(), plate: pend ? PLATE_WAIT : fmtPlates($('bPlate').value), zone: $('bZone').value, slot: z && z.free ? '' : $('bSlot').value,
         date: $('bDate').value, from: $('bFrom').value, to: $('bTo').value, kind: $('bKind').value, note: $('bNote').value.trim(), cancelled: old ? !!old.cancelled : false };
       if (pend) rec.platePending = true; else delete rec.platePending;
@@ -2258,7 +2272,7 @@ const regSt = r => { const d = today(); if (r.dIn && r.dIn > d) return 'wait'; i
 const regZone = () => (db.zones.find(z => /pilot/i.test(z.name)) || db.zones.find(isPermZone) || db.zones[0] || {}).id || '';
 const regLeft = r => r.dOut ? Math.round((toD(r.dOut) - toD(today())) / 864e5) : null;
 function regRows(q, f) {
-  return db.reg.filter(r => (!f || regSt(r) === f) && (!q || [r.name, r.plate, r.note, r.role === 'exec' ? 'ผู้บริหาร' : ''].join(' ').toLowerCase().includes(q) || normPlate(r.plate).toLowerCase().includes(normPlate(q).toLowerCase())))
+  return db.reg.filter(r => (!f || regSt(r) === f) && (!q || [r.name, r.plate, r.note, r.role === 'exec' ? 'ผู้บริหาร' : r.role === 'vip' ? 'ลูกค้า VIP' : ''].join(' ').toLowerCase().includes(q) || normPlate(r.plate).toLowerCase().includes(normPlate(q).toLowerCase())))
     .sort((a, b) => (a.no || 9e9) - (b.no || 9e9) || String(a.name).localeCompare(String(b.name), 'th', { numeric: true }));
 }
 function renderReg() {
@@ -2277,7 +2291,7 @@ function renderReg() {
     + card('exp', n.exp, 'หมดอายุแล้ว (EXPIRED)', 'ระงับสิทธิ์เข้าลาน', '✕', 'c-exp');
   $('dCount').textContent = `${rows.length} รายการ${n.wait ? ` · ยังไม่เริ่ม ${n.wait}` : ''}`;
   $('dTable').innerHTML = `<thead><tr><th>ลำดับ</th><th>ชื่อ / สมาชิก</th><th>ประเภท</th><th>ทะเบียนรถ</th><th>วันที่เริ่ม (IN)</th><th>วันหมดอายุ (OUT)</th><th>สถานะ</th><th>หมายเหตุ</th><th></th></tr></thead><tbody>` +
-    (rows.map((r, i) => { const st = regSt(r), left = regLeft(r); return `<tr class="${st === 'exp' ? 'rg-exp' : ''}"><td class="nw">${r.no || i + 1}</td><td><b>${esc(r.name)}</b></td><td class="nw">${r.role === 'exec' ? '<span class="status st-exec2">ผู้บริหาร</span>' : '<span class="muted">พนักงาน</span>'}</td><td class="nw"><span class="plate-pill">${esc(r.plate)}</span></td>
+    (rows.map((r, i) => { const st = regSt(r), left = regLeft(r); return `<tr class="${st === 'exp' ? 'rg-exp' : ''}"><td class="nw">${r.no || i + 1}</td><td><b>${esc(r.name)}</b></td><td class="nw">${r.role === 'exec' ? '<span class="status st-exec2">ผู้บริหาร</span>' : r.role === 'vip' ? '<span class="status st-vip2">ลูกค้า VIP</span>' : '<span class="muted">พนักงาน</span>'}</td><td class="nw"><span class="plate-pill">${esc(r.plate)}</span></td>
       <td class="nw">${r.dIn ? fmtDate(r.dIn) : '—'}</td><td class="nw">${r.dOut ? fmtDate(r.dOut) : 'ไม่กำหนด'}${st === 'soon' ? `<div class="sub" style="color:#B4471A">อีก ${left} วัน</div>` : st === 'exp' ? `<div class="sub">เลยมา ${-left} วัน</div>` : ''}</td>
       <td class="keep nw"><span class="status ${REG_ST[st][1]}">${REG_ST[st][0]}</span></td><td class="sub">${esc(r.note || '')}</td>
       <td class="keep nw"><button class="link" data-act="reg-edit" data-id="${esc(r.id)}">แก้ไข</button><button class="link danger" data-act="reg-del" data-id="${esc(r.id)}">ลบ</button></td></tr>`; }).join('')
@@ -2288,7 +2302,7 @@ async function editReg(id) {
   let cur = r ? { ...r } : { name: '', plate: '', dIn: today(), dOut: '', note: '', role: 'staff' };
   const mk = c => `<div class="grid2 regf"><label class="f span2"><span>ชื่อ / สมาชิก</span><input id="rgName" maxlength="80" value="${esc(c.name || '')}"></label>
     <label class="f"><span>ทะเบียนรถ</span><input id="rgPlate" maxlength="20" value="${esc(c.plate || '')}" placeholder="เช่น 3กญ3532"></label>
-    <label class="f"><span>ประเภท</span><select id="rgRole"><option value="staff"${c.role !== 'exec' ? ' selected' : ''}>พนักงาน</option><option value="exec"${c.role === 'exec' ? ' selected' : ''}>ผู้บริหาร</option></select></label>
+    <label class="f"><span>ประเภท</span><select id="rgRole"><option value="staff"${c.role !== 'exec' ? ' selected' : ''}>พนักงาน</option><option value="exec"${c.role === 'exec' ? ' selected' : ''}>ผู้บริหาร</option><option value="vip"${c.role === 'vip' ? ' selected' : ''}>ลูกค้า VIP</option></select></label>
     <label class="f"><span>วันที่เริ่ม (IN)</span><input id="rgIn" type="date" value="${esc(c.dIn || '')}"></label>
     <label class="f"><span>วันหมดอายุ (OUT)</span><input id="rgOut" type="date" value="${esc(c.dOut || '')}"></label>
     <label class="f span2"><span>หมายเหตุ <small class="muted">(ไม่ใส่ก็ได้)</small></span><input id="rgNote" maxlength="120" value="${esc(c.note || '')}"></label>
@@ -2356,7 +2370,7 @@ function exportData() {
     return download(`ประวัติตรวจเช็ค-${today()}.csv`, toCSV(rows), 'text/csv;charset=utf-8');
   }
   if (S.dtab === 'queue') return download(`รอคิวที่จอด-${today()}.csv`, toCSV([['อันดับ', 'ชื่อ-นามสกุล', 'รหัสพนักงาน', 'ทะเบียนรถ', 'ฝ่าย', 'แผนก', 'ระดับ', 'ประเภท', 'สถานที่ที่ต้องการ', 'ช่องปัจจุบัน', 'สถานะ']].concat(qList().map(e => [e.assign ? '' : qRank(e), e.name, e.empId || 'รอข้อมูล', e.plate || 'รอข้อมูล', e.division, e.dept, e.level === 'exec' ? 'ผู้บริหาร' : 'ปกติ', Q_KIND[e.kind], qWant(e), e.kind === 'new' ? '' : `${zoneName(e.curZone)} ช่อง ${e.curSlot}`, e.assign ? `จอง ${zoneName(e.assign.zone)} ช่อง ${e.assign.slot} ตั้งแต่ ${dmy(e.assign.date)}` : 'รอคิว']))), 'text/csv;charset=utf-8');
-  if (S.dtab === 'reg') return download(`ทะเบียนรถ-${today()}.csv`, toCSV([['ลำดับ', 'ชื่อ', 'ประเภท', 'ทะเบียน', 'IN', 'OUT', 'สถานะ', 'หมายเหตุ']].concat(regRows(q, f).map((r, i) => [r.no || i + 1, r.name, r.role === 'exec' ? 'ผู้บริหาร' : 'พนักงาน', r.plate, r.dIn ? dmy(r.dIn) : '', r.dOut ? dmy(r.dOut) : '', REG_ST[regSt(r)][0], r.note || '']))), 'text/csv;charset=utf-8');
+  if (S.dtab === 'reg') return download(`ทะเบียนรถ-${today()}.csv`, toCSV([['ลำดับ', 'ชื่อ', 'ประเภท', 'ทะเบียน', 'IN', 'OUT', 'สถานะ', 'หมายเหตุ']].concat(regRows(q, f).map((r, i) => [r.no || i + 1, r.name, r.role === 'exec' ? 'ผู้บริหาร' : r.role === 'vip' ? 'ลูกค้า VIP' : 'พนักงาน', r.plate, r.dIn ? dmy(r.dIn) : '', r.dOut ? dmy(r.dOut) : '', REG_ST[regSt(r)][0], r.note || '']))), 'text/csv;charset=utf-8');
   if (S.dtab === 'perm') download(`ช่องประจำ-${today()}.csv`, toCSV([['ชื่อ-นามสกุล', 'รหัสพนักงาน', 'ทะเบียนรถ', 'ฝ่าย', 'แผนก', 'สถานที่', 'หมายเลขช่อง', 'สถานะ', 'แก้ไขล่าสุด', 'แก้ไขโดย']]
     .concat(dataRowsPerm(q, fz, f).map(p => [p.name, p.empId, p.plate, p.division, p.dept, zoneName(p.zone), p.slot, p.active ? 'ใช้งานอยู่' : 'คืนช่องแล้ว', fmtTs(p.updatedAt), p.updatedBy || '']))), 'text/csv;charset=utf-8');
   else download(`จองชั่วคราว-${today()}.csv`, toCSV([['วันที่เริ่ม', 'ถึงวันที่', 'เวลาเข้า', 'เวลาออก', 'ชื่อ/บริษัท', 'ทะเบียนรถ', 'สถานที่', 'ช่อง', 'ประเภท', 'หมายเหตุ', 'สถานะ', 'บันทึกโดย', 'บันทึกเมื่อ']]
@@ -2523,7 +2537,6 @@ async function act(b) {
   if (a.startsWith('q-') && !isAdmin) return toast('เฉพาะผู้ดูแลระบบเท่านั้น');
   const z = getZone(S.zone);
   switch (a) {
-    case 'exec-mode': execMode = b.dataset.m; if (execMode === 'pick') pickExec(); syncExecPick(); return;
     case 'bell': nfOpen = !nfOpen; return renderNotifs();
     case 'nf-go': nfOpen = false; renderNotifs(); return gotoRec('temp', id);
     case 'ct-save': return saveCount();
@@ -2843,6 +2856,12 @@ function bindEvents() {
   document.addEventListener('keydown', e => { const g = e.target.closest && e.target.closest('.mk[data-zone]'); if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); S.zone = g.dataset.zone; S.sel = null; saveUi(); renderMap(); scrollToLot(); } });
   const win = () => { S.vDate = $('vDate').value || today(); if (S.vDate < today()) S.vDate = today(); S.vFrom = $('vFrom').value || '00:00'; S.vTo = $('vTo').value || '23:59'; S.follow = false; S.sel = S.sel && (S.sel.perm || S.sel.temp) ? S.sel : null; renderMap(); };
   ['vDate', 'vFrom', 'vTo'].forEach(i => $(i).addEventListener('change', win));
+  ['bName', 'bPlate'].forEach(id => { const el = $(id);
+    el.addEventListener('input', () => showSug(id)); el.addEventListener('focus', () => showSug(id)); el.addEventListener('click', () => { if (!sugList.length) showSug(id); }); el.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== $('bName') && document.activeElement !== $('bPlate')) hideSug(); }, 160));
+    el.addEventListener('keydown', e => { if (!sugList.length) return; const box = $(id === 'bName' ? 'bSugN' : 'bSugP'); if (box.hidden) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sugIdx = (sugIdx + (e.key === 'ArrowDown' ? 1 : -1) + sugList.length) % sugList.length; box.querySelectorAll('.sug-i').forEach((x, k) => x.classList.toggle('on', k === sugIdx)); }
+      else if (e.key === 'Enter' && sugIdx >= 0) { e.preventDefault(); pickSug(sugIdx); } else if (e.key === 'Escape') hideSug(); }); });
+  ['bSugN', 'bSugP'].forEach(id => $(id).addEventListener('mousedown', e => { const b = e.target.closest('.sug-i'); if (b) { e.preventDefault(); pickSug(+b.dataset.i); } }));
   $('vNow').addEventListener('click', () => { setWindowNow(); renderMap(); });
   $('viewToggle').addEventListener('click', () => { S.view3d = !S.view3d; saveUi(); renderMap(); });
   $('zoomIn').addEventListener('click', () => { S.zoom = Math.min(2.5, S.zoom * 1.25); layoutStage(); });
@@ -2879,7 +2898,6 @@ function bindEvents() {
   document.addEventListener('change', e => {
     const t = e.target;
     if (t.id === 'bKind') { syncExecPick(); return; }
-    if (t.id === 'bExec') { pickExec(); return; }
     if (t.id === 'bNth') { sheetNth = +t.value || 0; refreshSheetSlots(); return; }
     if (t.id === 'bPlateW') { syncPlateW(); if (!t.checked) $('bPlate').focus(); return; }
     if (t.id === 'ctDate' || t.id === 'ctShift') { if (t.id === 'ctDate') { if (t.value && isSun(t.value)) { toast('นับเฉพาะวันจันทร์–เสาร์'); t.value = S.ctDate || today(); } S.ctDate = t.value; } else S.ctShift = t.value; const ae = document.activeElement; if (ae) ae.blur(); return renderLoft(); }
