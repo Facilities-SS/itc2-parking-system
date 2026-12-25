@@ -1281,7 +1281,7 @@ function renderCheck() {
   $('cLead').textContent = `${z.name} ${fDL.format(toD(S.cDate))} ${SHIFTS[S.cShift].name} (${SHIFTS[S.cShift].time})${whoAll ? ` ผู้ตรวจ ${whoAll}` : ''}`;
   const insNow = ckEditable() ? ((S.inspector && S.inspector.k === shiftKey(S.cDate, S.cShift) && S.inspector.name) || inspectorFor(S.cDate, S.cShift)) : '';
   const insHtml = ckEditable() ? `<span class="ck-ins">ผู้ตรวจ <b>${insNow ? esc(insNow) : '<span class="muted">ยังไม่ระบุ</span>'}</b> <button class="link" data-act="ck-who" type="button">${insNow ? 'เปลี่ยนผู้ตรวจ' : 'ใส่ชื่อ'}</button></span>` : '';
-  $('cProg').innerHTML = `<div class="cbar"><i style="width:${pct}%"></i></div><div class="cnums"><span><b>${done}</b>/${slots.length} ตรวจแล้ว</span><span class="c-ok"><b>${cnt.ok}</b> ตรง</span><span class="c-none"><b>${cnt.none}</b> ไม่มีรถ/ว่าง</span><span class="c-wrong"><b>${cnt.wrong}</b> ไม่ตรง</span>${insHtml}${isFutureShift(S.cDate, S.cShift) ? '<span class="muted">ยังไม่ถึงเวลากะนี้</span>' : !ckEditable() ? '<span class="muted">ดูย้อนหลัง แก้ไขไม่ได้</span>' : done < slots.length ? `<button class="btn sm pri" data-act="ck-next">ตรวจช่องถัดไป</button>` : '<span class="c-ok"><b>ตรวจครบแล้ว</b></span>'}</div>`;
+  $('cProg').innerHTML = `<div class="cbar"><i style="width:${pct}%"></i></div><div class="cnums"><span><b>${done}</b>/${slots.length} ตรวจแล้ว</span><span class="c-ok"><b>${cnt.ok}</b> ตรง</span><span class="c-none"><b>${cnt.none}</b> ไม่มีรถ/ว่าง</span><span class="c-wrong"><b>${cnt.wrong}</b> ไม่ตรง</span>${insHtml}${isFutureShift(S.cDate, S.cShift) ? '<span class="muted">ยังไม่ถึงเวลากะนี้</span>' : !ckEditable() ? '<span class="muted">ดูย้อนหลัง แก้ไขไม่ได้</span>' : done < slots.length ? `<button class="btn sm pri" data-act="ck-next">ตรวจช่องถัดไป</button>` : '<span class="c-ok"><b>ตรวจครบแล้ว</b></span>'}${slots.length && done >= slots.length && !isFutureShift(S.cDate, S.cShift) ? '<button class="btn sm pri" type="button" data-act="ck-img">📷 บันทึกรูปแผนผัง</button>' : ''}</div>`;
   // ผัง
   const cell = (sl, pos) => {
     const ex = expectedAt(z, sl, S.cDate), r = res(sl), sel = S.cSlot && normSlot(S.cSlot) === normSlot(sl), tg = tagOf(z, sl);
@@ -1363,17 +1363,87 @@ async function saveCheck(sl, patch) {
   const z = getZone(S.cZone); if (!z || !ckEditable()) return false;
   const who = await askInspector(); if (!who) return false;
   const id = ckId(z.id, S.cDate, S.cShift), cur = db.checks.find(c => c.id === id), k = ckKey(sl), ex = expectedAt(z, sl, S.cDate), n = Date.now(), acct = shortId(user && user.email);
-  const prev = (cur && cur.items && cur.items[k]) || {};
+  const prev = (cur && cur.items && cur.items[k]) || {}, wasFull = ckFull(z, cur);
   const item = patch === null ? null : { ...prev, ...patch, slot: sl, exp: ex ? { name: ex.name, plate: ex.plate, ...(ex.id ? { id: ex.id } : {}) } : null, by: who, acct, at: n };
   const base = { id, zone: z.id, date: S.cDate, shift: S.cShift, updatedAt: n, updatedBy: who, updatedAcct: acct };
   const merged = { ...(cur || { createdAt: n, by: who }), ...base, items: { ...((cur && cur.items) || {}) } };
   if (item) merged.items[k] = item; else delete merged.items[k];
   docs.set(id, toDoc('check', merged)); rebuild();
-  if (!fs) { demoSave(); return true; }
+  if (!fs) { demoSave(); ckAskImg(z, wasFull); return true; }
   const F = firebase.firestore.FieldValue;
   try { await col.doc(id).set({ ...base, docKind: 'check', ...(cur ? {} : { createdAt: n, by: who }), items: { [k]: item ? JSON.parse(JSON.stringify(item)) : F.delete() } }, { merge: true }); }
   catch (e) { writeErr(e); }
+  ckAskImg(z, wasFull);
   return true;
+}
+const ckFull = (z, d) => { const it = (d && d.items) || {}; return z.slots.length > 0 && z.slots.every(sl => (it[ckKey(sl)] || {}).r); };
+function ckAskImg(z, wasFull) {   // ตรวจครบทุกช่องครั้งแรก → ถามว่าจะบันทึกรูปไหม
+  if (wasFull || !ckFull(z, ckDoc())) return;
+  const key = ckId(z.id, S.cDate, S.cShift); S.cAsked = S.cAsked || {}; if (S.cAsked[key]) return; S.cAsked[key] = 1;
+  setTimeout(async () => { if (await askConfirm('ตรวจครบทุกช่องแล้ว ต้องการบันทึกรูปแผนผังเลยหรือไม่', '📷 บันทึกรูป', false, 'ตรวจครบแล้ว')) ckImage(); }, 350);
+}
+let ckFontCss;
+async function ckFonts() {   // ฝังฟอนต์ลงในรูป (ไม่งั้นรูปจะใช้ฟอนต์ระบบ); ถ้าโหลดไม่ได้ก็ข้าม
+  if (ckFontCss !== undefined) return ckFontCss;
+  ckFontCss = '';
+  try {
+    const css = await (await fetch('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap')).text(), out = [];
+    for (const b of css.split('/*').slice(1)) {
+      if (!/^\s*(thai|latin)\s*\*\//.test(b)) continue;
+      const m = b.match(/url\((https:[^)]+)\)/); if (!m) continue;
+      const blob = await (await fetch(m[1])).blob(), d = await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
+      out.push(b.slice(b.indexOf('*/') + 2).replace(m[1], d));
+    }
+    ckFontCss = out.join('\n');
+  } catch (e) { ckFontCss = ''; }
+  return ckFontCss;
+}
+async function ckImage() {   // วาดแผนผังตรวจเช็คทั้งผังเป็นรูปเดียว (PNG) แล้วให้บันทึก/แชร์
+  const z = getZone(S.cZone), L = $('cLot'); if (!z || !L) return;
+  toast('กำลังสร้างรูป…');
+  const doc = ckDoc(), items = (doc && doc.items) || {}, slots = sortSlots(z.slots), cnt = { ok: 0, wrong: 0, none: 0 };
+  slots.forEach(sl => { const r = (items[ckKey(sl)] || {}).r; if (r) cnt[r]++; });
+  const who = [...new Set(Object.values(items).map(i => i.by).filter(Boolean))].join(', '), last = Math.max(0, ...Object.values(items).map(i => i.at || 0));
+  const notes = slots.map(sl => ({ sl, it: items[ckKey(sl)] || {} })).filter(({ it }) => it.r === 'wrong' || it.note || (it.seen && it.r));
+  const W = Math.max(L.offsetWidth + 56, 720), sh = SHIFTS[S.cShift];
+  const cl = L.cloneNode(true); cl.removeAttribute('id'); cl.style.cssText += ';position:relative;left:auto;top:auto;transform:none;margin:0 auto;overflow:hidden;transition:none;--s:1;--tilt:0deg';
+  cl.querySelectorAll('.sel').forEach(e => e.classList.remove('sel')); cl.querySelectorAll('[data-act]').forEach(e => e.removeAttribute('data-act'));
+  const chip = (bg, fg, t) => `<span style="display:inline-block;border-radius:999px;padding:4px 12px;font-weight:700;font-size:15px;background:${bg};color:${fg};margin:0 8px 6px 0">${t}</span>`;
+  const sym = (c, t, bg) => `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:18px"><i style="display:inline-block;width:20px;height:20px;border-radius:5px;background:${bg};color:#fff;font:700 14px/20px var(--f-sign);text-align:center;font-style:normal">${c}</i>${t}</span>`;
+  const rows = notes.map(({ sl, it }) => `<tr><td style="padding:6px 8px;border-top:1px solid #dde3ea;font-weight:700;white-space:nowrap">${esc(sl)}</td><td style="padding:6px 8px;border-top:1px solid #dde3ea">${it.exp ? esc(it.exp.name) + '<div style="color:#5b6877;font-size:13px">' + esc(it.exp.plate || '') + '</div>' : '<span style="color:#5b6877">ไม่มีเจ้าของ</span>'}</td><td style="padding:6px 8px;border-top:1px solid #dde3ea;white-space:nowrap">${esc(it.seen || '—')}</td><td style="padding:6px 8px;border-top:1px solid #dde3ea;white-space:nowrap;color:${it.r === 'wrong' ? '#C0392B' : '#33404d'};font-weight:700">${esc(ckLabel(it.r, !!it.exp))}</td><td style="padding:6px 8px;border-top:1px solid #dde3ea">${esc(it.note || '')}</td></tr>`).join('');
+  const th = t => `<th style="text-align:left;padding:6px 8px;font-size:13px;color:#5b6877">${t}</th>`;
+  const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-20000px;top:0';
+  host.innerHTML = `<div class="ckimg" style="width:${W}px;background:#fff;color:#17212B;font-family:var(--f-ui);font-size:15px;line-height:1.35">
+    <div style="padding:18px 24px 10px;border-bottom:4px solid #2a7dd1"><div style="font:700 24px var(--f-sign)">ผลตรวจเช็คที่จอดรถ · ${esc(z.name)}</div>
+      <div style="color:#5b6877;margin:2px 0 10px">${esc(fDL.format(toD(S.cDate)))} · ${esc(sh.name)} (${esc(sh.time)})</div>
+      <div>${chip('#E8F0FB', '#1d56a6', `ตรวจแล้ว ${cnt.ok + cnt.wrong + cnt.none}/${slots.length}`)}${chip('#E3F4EA', '#14744A', 'ตรง ' + cnt.ok)}${chip('#EEF1F4', '#55606d', 'ไม่มีรถ/ว่าง ' + cnt.none)}${chip('#FBE5E5', '#B02A2A', 'ไม่ตรง ' + cnt.wrong)}</div>
+      <div>ผู้ตรวจ <b>${esc(who || '—')}</b>${last ? ' · ตรวจล่าสุด ' + esc(fmtTs(last)) : ''}</div></div>
+    <div class="stage v2d chk" style="overflow:visible;background:none;min-height:0;border-radius:0;padding:18px 0 14px"></div>
+    <div style="padding:2px 24px 12px">${sym('✓', 'มีรถ ทะเบียนตรง', '#2E9E6E')}${sym('✕', 'ไม่มีรถ (ช่องมีเจ้าของ)', '#C8604F')}${sym('!', 'มีรถ ทะเบียนไม่ตรง', '#D6402E')}${sym('–', 'ว่าง ไม่มีรถ', '#8A939C')}</div>
+    ${rows ? `<div style="padding:4px 24px 14px"><div style="font:700 17px var(--f-sign);margin-bottom:4px">รายการที่พบ / หมายเหตุ (${notes.length})</div><table style="width:100%;border-collapse:collapse"><thead><tr>${th('ช่อง')}${th('ผู้จอดตามระบบ')}${th('ทะเบียนที่พบ')}${th('ผลตรวจ')}${th('หมายเหตุ')}</tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+    <div style="padding:6px 24px 14px;color:#7a8794;font-size:12px">บันทึกจากระบบจองที่จอดรถ ITC2 · ${esc(fmtTs(Date.now()))}</div></div>`;
+  host.querySelector('.stage').appendChild(cl); document.body.appendChild(host);
+  let blob, url;
+  try {
+    await (document.fonts && document.fonts.ready); await new Promise(r => requestAnimationFrame(r));
+    const node = host.firstElementChild, h = Math.ceil(node.getBoundingClientRect().height);
+    const css = await (await fetch('styles.css')).text(), st = document.createElement('style'); st.textContent = (await ckFonts()) + '\n' + css; node.insertBefore(st, node.firstChild);
+    const xml = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${h}"><foreignObject x="0" y="0" width="${W}" height="${h}">${new XMLSerializer().serializeToString(node)}</foreignObject></svg>`;
+    const img = new Image(), su = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
+    await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('img')); img.src = su; });
+    const k = Math.min(2, 4000 / W, 9000 / h), cv = document.createElement('canvas'); cv.width = Math.round(W * k); cv.height = Math.round(h * k);
+    const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+    blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+  } catch (e) { host.remove(); return info('สร้างรูปไม่สำเร็จ', 'เบราว์เซอร์นี้สร้างรูปไม่ได้ ลองใช้ Chrome หรือแคปหน้าจอแทน'); }
+  host.remove(); if (!blob) return info('สร้างรูปไม่สำเร็จ', 'เบราว์เซอร์นี้สร้างรูปไม่ได้ ลองใช้ Chrome หรือแคปหน้าจอแทน');
+  url = URL.createObjectURL(blob); $('toast').hidden = true;
+  const fname = `ตรวจที่จอด-${z.name}-${S.cDate}-${sh.name}.png`.replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/ +/g, '-'), file = new File([blob], fname, { type: 'image/png' });
+  const canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
+  const btns = [{ label: 'ปิด', value: false }, { label: 'บันทึกลงเครื่อง', value: 'dl', cls: canShare ? '' : 'pri' }]; if (canShare) btns.push({ label: 'แชร์ / ส่ง LINE', value: 'share', cls: 'pri' });
+  const v = await openDialog({ title: 'รูปแผนผังที่ตรวจแล้ว', body: `<img src="${url}" alt="รูปแผนผังตรวจเช็ค" style="width:100%;max-height:60vh;object-fit:contain;border-radius:8px;border:1px solid var(--line)">`, buttons: btns });
+  if (v === 'dl') download(fname, blob, 'image/png');
+  else if (v === 'share') { try { await navigator.share({ files: [file], title: fname }); } catch (e) { /* ยกเลิก */ } }
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 function nextUnchecked(z, from) {
   const items = (ckDoc() || {}).items || {}, list = sortSlots(z.slots), i0 = from ? list.findIndex(x => normSlot(x) === normSlot(from)) : -1;
@@ -2594,6 +2664,7 @@ async function act(b) {
     case 'book-here': if (S.vTo <= S.vFrom) return toast('ตั้งเวลาออกให้หลังเวลาเข้าก่อน'); return openSheet({ type: 'temp', zone: S.zone, slot: z && !z.free ? S.sel.slot : '', date: S.vDate, from: S.vFrom, to: S.vTo });
     case 'apply-preset': return applyPreset(id);
     case 'ck-sel': S.cSlot = b.dataset.slot; renderCheck(); if (window.innerWidth <= 1100) $('cPanel').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return;
+    case 'ck-img': ckImage(); return;
     case 'ck-next': { const z2 = getZone(S.cZone); S.cSlot = z2 && nextUnchecked(z2, S.cSlot); renderCheck(); if (S.cSlot && window.innerWidth <= 1100) $('cPanel').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
     case 'ck-set': {
       const sl = b.dataset.slot, r = b.dataset.r, z2 = getZone(S.cZone);
