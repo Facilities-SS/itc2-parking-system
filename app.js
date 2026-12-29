@@ -564,11 +564,11 @@ const roofOf = (b, n) => b.o === 'v' ? { t: 'roof', x: b.x - .12, y: b.y - .12, 
 const PRESETS = {
   pilot: () => { const r = (() => {   // ผังกระชับ: คงตำแหน่งแถวตามแบบฟอร์ม แต่ลดพื้นที่ว่าง
     const blocks = [
-      { x: 1.0, y: 4.2, o: 'h', f: 'r', slots: rng(1, 11) }, { x: 4.9, y: 4.2, o: 'h', f: 'r', slots: rng(12, 20) }, { x: 8.8, y: 4.2, o: 'h', f: 'r', slots: rng(21, 26) },
+      { x: 1.0, y: 4.2, o: 'h', f: 'r', slots: rng(1, 11) }, { x: 6.4, y: 4.2, o: 'h', f: 'l', slots: rng(12, 20) }, { x: 9.0, y: 5.2, o: 'h', f: 'r', slots: rng(21, 26) },
       { x: 4.9, y: 1.8, o: 'v', f: 'd', slots: rng(43, 45) }, { x: 11.2, y: 1.8, o: 'v', f: 'd', slots: rng(35, 39) },
-      { x: 16.3, y: 5.6, o: 'h', f: 'l', slots: rng(40, 42) }, { x: 10.0, y: 12.0, o: 'v', f: 'u', slots: rng(27, 34) }];
+      { x: 16.3, y: 5.6, o: 'h', f: 'l', slots: rng(40, 42) }, { x: 10.0, y: 12.8, o: 'v', f: 'u', slots: rng(27, 34) }];
     return { name: 'PILOT PLANT', slots: rng(1, 45), tags: { 1: 'vip', 2: 'vip', 3: 'vip', 4: 'vip', 5: 'exec', 6: 'exec' }, note: 'ลานจอดหลังอาคาร Pilot Plant',
-      layout: { w: 18.4, h: 15.6, blocks, deco: [{ t: 'bldg', x: 3.8, y: 0, w: 12.8, h: 1.3, label: 'อาคาร PILOT PLANT' }, { t: 'gate', x: 0, y: 0.4, w: .6, h: 3.4, label: 'ทางเข้า-ออก' },
+      layout: { w: 18.4, h: 16.4, blocks, deco: [{ t: 'bldg', x: 3.8, y: 0, w: 12.8, h: 1.3, label: 'อาคาร PILOT PLANT' }, { t: 'gate', x: 0, y: 0.4, w: .6, h: 3.4, label: 'ทางเข้า-ออก' },
         ...blocks.map(b => roofOf(b, b.slots.length))] } };
     })();
     return r;
@@ -587,11 +587,13 @@ function customLot(z, cellOf) {   // คืน {html, w, h} หน่วยพ�
   const box = (x, y, w, h) => `left:${px(x)};top:${px(y)};width:${px(w)};height:${px(h)}`;
   let H = L.h, slotsH = '', deco = '', roofs = '';
   const put = (sl, x, y, o, f) => { if (!hasSlot(z, sl)) return; placed.add(normSlot(sl)); slotsH += cellOf(sl, { style: box(x, y, o === 'v' ? SW : SL, o === 'v' ? SL : SW), cls: `lay o-${o} f-${f}` }); };
-  L.blocks.forEach(b => b.slots.forEach((sl, i) => put(sl, b.o === 'v' ? b.x + i * SW : b.x, b.o === 'h' ? b.y + i * SW : b.y, b.o, b.f || (b.o === 'v' ? 'd' : 'r'))));
+  const pil = presetKey(z) === 'pilot' && !(L.blocks || []).some(b => String(b.slots[0]) === '12' && b.f === 'l'), shiftX = 1.5;   // ผังที่บันทึกไว้เดิม: แถว 12-20 เส้นจอดอยู่ฝั่งขวา
+  if (pil && L.h < 16) H += .8;
+  L.blocks.forEach(b => b.slots.forEach((sl, i) => put(sl, b.o === 'v' ? b.x + i * SW : b.x + (pil && b.o === 'h' && b.f === 'r' && (String(b.slots[0]) === '12' ? shiftX : String(b.slots[0]) === '21' ? .2 : 0)), (b.o === 'h' ? b.y + i * SW : b.y) + (pil && b.o === 'h' && String(b.slots[0]) === '21' && b.y < 5 ? 1 : 0) + (pil && b.o === 'v' && String(b.slots[0]) === '27' && b.y < 12.5 ? .8 : 0), b.o, (pil && b.o === 'h' && b.f === 'r' && String(b.slots[0]) === '12' ? 'l' : b.f) || (b.o === 'v' ? 'd' : 'r'))));
   const extra = z.slots.filter(sl => !placed.has(normSlot(sl)));
   if (extra.length) { const per = Math.max(4, Math.floor((L.w - 1) / SW)); extra.forEach((sl, i) => put(sl, .5 + (i % per) * SW, L.h + .6 + Math.floor(i / per) * (SL + .3), 'v', 'u')); H = L.h + .9 + Math.ceil(extra.length / per) * (SL + .3); deco += `<div class="deco label" style="left:${px(.5)};top:${px(L.h + .05)}">ช่องที่ยังไม่อยู่ในผัง</div>`; }
   (L.deco || []).forEach(d => {
-    if (d.t === 'roof') roofs += `<div class="deco roof" style="${box(d.x, d.y, d.w, d.h)}"></div>`;
+    if (d.t === 'roof') roofs += `<div class="deco roof" style="${box(d.x + (pil && Math.abs(d.y - 4.08) < .02 && Math.abs(d.x - 4.78) < .02 ? shiftX : pil && Math.abs(d.y - 4.08) < .02 && Math.abs(d.x - 8.68) < .02 ? .2 : 0), d.y + (pil && Math.abs(d.y - 4.08) < .02 && Math.abs(d.x - 8.68) < .02 ? 1 : 0) + (pil && Math.abs(d.y - 11.88) < .02 && Math.abs(d.x - 9.88) < .02 ? .8 : 0), d.w, d.h)}"></div>`;
     else if (d.t === 'label') deco += `<div class="deco label" style="left:${px(d.x)};top:${px(d.y)}">${esc(d.text)}</div>`;
     else if (d.t === 'fx') deco += `<div class="deco fx ${d.cls}" style="${box(d.x, d.y, d.w, d.h)}"><span>${esc(d.label || '')}</span></div>`;
     else deco += `<div class="deco ${d.t === 'gate' ? 'gate' : 'bldg'}" style="${box(d.x, d.y, d.w, d.h)}"><span>${esc(d.label || '')}</span></div>`;
