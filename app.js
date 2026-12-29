@@ -856,7 +856,7 @@ function renderPanelInner(z, o) {
       <p class="p-st"><span class="status st-perm">ช่องประจำ ระยะยาว</span> ${tagOf(getZone(r.zone), r.slot) === 'exec' ? '<span class="status st-exec">ผู้บริหาร</span>' : ''}</p>
       <dl><dt>ชื่อ</dt><dd>${esc(r.name)}</dd><dt>ทะเบียน</dt><dd>${esc(r.plate)}</dd>${isGuard ? '' : `<dt>รหัส</dt><dd>${esc(r.empId)}</dd>`}
       ${isGuard ? '' : `<dt>ฝ่าย / แผนก</dt><dd>${esc([...new Set([r.division, r.dept].filter(Boolean))].join(' / ') || '—')}</dd>`}</dl>${planBox(getZone(zoneOn(r, S.vDate)), slotOn(r, S.vDate), S.vDate)}
-      ${r.fromQueue ? `<div class="p-actions"><button class="btn pri" data-act="q-edit" data-id="${esc(r.qid)}">แก้ไข</button><button class="btn ghost" data-act="q-unreserve" data-id="${esc(r.qid)}">คืนช่อง</button></div><p class="p-upd">เริ่มใช้ช่อง ${fmtDate((db.queue.find(x => x.id === r.qid) || { assign: {} }).assign.date)}</p>` : `<div class="p-actions"><button class="btn pri" data-act="edit-perm" data-id="${esc(r.id)}">แก้ไข</button><button class="btn ghost" data-act="toggle-perm" data-id="${esc(r.id)}">คืนช่อง</button>${histBtn('perm', r.id)}</div>
+      ${r.fromQueue ? `<div class="p-actions"><button class="btn pri" data-act="q-edit" data-id="${esc(r.qid)}">แก้ไข</button><button class="btn ghost" data-act="q-unreserve" data-id="${esc(r.qid)}">คืนช่อง</button>${isGuard ? '' : `<button class="btn ghost" data-act="notice" data-kind="queue" data-id="${esc(r.qid)}">แจ้งช่อง</button>`}</div><p class="p-upd">เริ่มใช้ช่อง ${fmtDate((db.queue.find(x => x.id === r.qid) || { assign: {} }).assign.date)}</p>` : `<div class="p-actions"><button class="btn pri" data-act="edit-perm" data-id="${esc(r.id)}">แก้ไข</button><button class="btn ghost" data-act="toggle-perm" data-id="${esc(r.id)}">คืนช่อง</button>${isGuard ? '' : `<button class="btn ghost" data-act="notice" data-kind="perm" data-id="${esc(r.id)}">แจ้งช่อง</button>`}${histBtn('perm', r.id)}</div>
       <p class="p-upd">แก้ไขล่าสุด ${fmtTs(r.updatedAt)}${r.updatedBy ? ' · ' + esc(r.updatedBy) : ''}</p>`}`;
     return;
   }
@@ -1398,6 +1398,65 @@ async function ckFonts() {   // ฝังฟอนต์ลงในรูป (�
   } catch (e) { ckFontCss = ''; }
   return ckFontCss;
 }
+async function nodeToPng(node, W) {   // แปลง DOM (ที่อยู่ในหน้าแล้ว) เป็นรูป PNG ผ่าน SVG foreignObject
+  await (document.fonts && document.fonts.ready); await new Promise(r => requestAnimationFrame(r));
+  const h = Math.ceil(node.getBoundingClientRect().height);
+  const css = await (await fetch('styles.css')).text(), st = document.createElement('style'); st.textContent = (await ckFonts()) + '\n' + css; node.insertBefore(st, node.firstChild);
+  const xml = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${h}"><foreignObject x="0" y="0" width="${W}" height="${h}">${new XMLSerializer().serializeToString(node)}</foreignObject></svg>`;
+  const img = new Image(), su = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
+  await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('img')); img.src = su; });
+  const k = Math.min(2, 4000 / W, 9000 / h), cv = document.createElement('canvas'); cv.width = Math.round(W * k); cv.height = Math.round(h * k);
+  const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+  return new Promise(r => cv.toBlob(r, 'image/png'));
+}
+/* ---------- ใบแจ้งช่องจอด: ทะเบียนเดียว เห็นเฉพาะช่องของตัวเอง (ไม่มีชื่อ/ทะเบียนของคนอื่น) ---------- */
+const noticeOfPerm = p => { const mv = hasMove(p) && p.move.date >= today(); return { name: p.name, plate: p.plate, zone: mv ? moveZone(p) : p.zone, slot: mv ? p.move.slot : p.slot, date: mv ? p.move.date : (p.since || ''), moved: mv }; };
+const noticeOfQueue = e => ({ name: e.name, plate: e.plate, zone: e.assign.zone, slot: e.assign.slot, date: e.assign.date, moved: false });
+function noticeText(n) {
+  const z = getZone(n.zone), lines = [`เรียน คุณ${n.name}`, '', `ทะเบียนรถ ${n.plate}`, z && z.free ? `จอดได้ที่ ${z.name} (จอดอิสระ ไม่มีเลขช่อง)` : `${n.moved ? 'ช่องจอดรถประจำใหม่' : 'ช่องจอดรถประจำ'}ของท่านคือ ช่อง ${n.slot} ที่ ${zoneName(n.zone)}`];
+  if (n.date) lines.push(`ใช้ช่องนี้ได้ตั้งแต่วันที่ ${fmtDate(n.date)}`);
+  lines.push('', 'กรุณาจอดเฉพาะช่องที่ระบุ ตามรูปแผนผังที่แนบ', '', 'ฝ่ายอาคารสถานที่');
+  return lines.join('\n');
+}
+async function noticePng(n) {
+  const z = getZone(n.zone); if (!z || z.free) return null;
+  const cell = (sl, pos) => normSlot(sl) === normSlot(n.slot)
+    ? `<button type="button" class="slot ${pos ? pos.cls : ''} perm hl" ${pos ? `style="${pos.style}"` : ''}><span class="num">${esc(sl)}</span><svg class="car perm" viewBox="0 0 40 72"><use href="#car"/></svg><span class="tag"><i class="tn">${esc(sl)}</i><span class="tnm">${tagName(n.name)}</span><small>${esc(n.plate)}</small></span></button>`
+    : `<button type="button" class="slot ${pos ? pos.cls : ''} free" ${pos ? `style="${pos.style}"` : ''}><span class="num">${esc(sl)}</span></button>`;   // ช่องอื่น: เลขช่องอย่างเดียว ไม่มีข้อมูลคนอื่น
+  let lot;
+  if (validLayout(z)) { const r = customLot(z, cell); lot = `<div class="lot custom" style="width:${r.w}px;height:${r.h}px;position:relative;left:auto;top:auto;transform:none;margin:0 auto;overflow:hidden;transition:none">${r.html}</div>`; }
+  else { const per = z.perRow, rows = []; for (let i = 0; i < z.slots.length; i += per) rows.push(z.slots.slice(i, i + per)); lot = `<div class="lot" style="position:relative;left:auto;top:auto;transform:none;margin:0 auto;transition:none">${rows.map((r, ri) => `${ri % 2 === 0 ? '<div class="lane"></div>' : ''}<div class="prow ${ri % 2 ? 'down' : 'up'}">${r.map(sl => cell(sl)).join('')}</div>`).join('')}<div class="lane"></div></div>`; }
+  const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-20000px;top:0';
+  host.innerHTML = `<div style="width:640px;background:#fff;color:#17212B;font-family:var(--f-ui);font-size:15px;line-height:1.4">
+    <div style="padding:16px 22px 10px;border-bottom:4px solid #2a7dd1"><div style="font:700 22px var(--f-sign)">ช่องจอดรถของท่าน</div>
+      <div style="margin-top:4px"><b style="font-size:26px;font-family:var(--f-sign)">ช่อง ${esc(n.slot)}</b> · ${esc(zoneName(n.zone))}</div>
+      <div style="color:#33404d;margin-top:2px">${esc(n.name)} · ทะเบียน ${esc(n.plate)}${n.date ? ' · ใช้ได้ตั้งแต่ ' + esc(fmtDate(n.date)) : ''}</div></div>
+    <div class="stage v2d" style="overflow:visible;background:none;min-height:0;border-radius:0;padding:16px 0 12px"><svg width="0" height="0" style="position:absolute">${(document.getElementById('car') || { outerHTML: '' }).outerHTML}</svg><div style="padding:0 18px">${lot}</div></div>
+    <div style="padding:2px 22px 12px;color:#7a8794;font-size:12px">ช่องที่มีรถคือช่องของท่าน · ผังนี้แสดงตำแหน่งช่องเท่านั้น</div></div>`;
+  document.body.appendChild(host);
+  const L = host.querySelector('.lot'); host.firstElementChild.style.width = Math.max(640, L.offsetWidth + 40) + 'px';
+  try { return await nodeToPng(host.firstElementChild, Math.max(640, L.offsetWidth + 40)); } finally { host.remove(); }
+}
+async function showNotice(n) {
+  if (!n || !n.slot) return;
+  toast('กำลังสร้างใบแจ้งช่อง…');
+  let blob = null; try { blob = await noticePng(n); } catch (e) { blob = null; }
+  $('toast').hidden = true;
+  const url = blob ? URL.createObjectURL(blob) : '', txt = noticeText(n), subj = `แจ้งช่องจอดรถประจำ ทะเบียน ${n.plate}`;
+  const fname = `ช่องจอด-${n.plate}-${n.slot}.png`.replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/ +/g, '-'), file = blob ? new File([blob], fname, { type: 'image/png' }) : null;
+  const canShare = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
+  const btns = [{ label: 'ปิด', value: false }];
+  if (blob) btns.push({ label: 'บันทึกรูป', value: 'dl', cls: canShare ? '' : 'pri' }); if (canShare) btns.push({ label: 'แชร์', value: 'share', cls: 'pri' });
+  const v = await openDialog({ title: 'แจ้งช่องจอด: ' + n.plate, body: `${blob ? `<img src="${url}" alt="ตำแหน่งช่องจอด" style="width:100%;max-height:62vh;object-fit:contain;border-radius:8px;border:1px solid var(--line)">` : `<p class="muted">ไม่มีรูปผัง (จอดอิสระ หรือสร้างรูปไม่ได้)</p><pre style="white-space:pre-wrap;font:inherit">${esc(txt)}</pre>`}<p class="muted" style="font-size:.85em;margin-top:8px">รูปนี้มีเฉพาะข้อมูลของคนนี้ ส่งทีละคน</p>`, buttons: btns });
+  if (v === 'dl') download(fname, blob, 'image/png');
+  else if (v === 'share') { try { await navigator.share({ files: [file], text: txt, title: subj }); } catch (e) { /* ยกเลิก */ } }
+  if (url) setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+function exportNotices() {   // CSV สำหรับ mail merge: 1 แถวต่อ 1 คน เห็นเฉพาะช่องของคนนั้น
+  const q = ($('dQ').value || '').trim().toLowerCase(), rows = dataRowsPerm(q, $('dZone') ? $('dZone').value : '', 'on').map(noticeOfPerm);
+  if (!rows.length) return toast('ไม่มีรายการ');
+  download(`แจ้งช่องจอด-${today()}.csv`, toCSV([['ชื่อ-นามสกุล', 'ทะเบียน', 'สถานที่', 'ช่อง', 'เริ่มใช้', 'หัวข้ออีเมล', 'ข้อความ']].concat(rows.map(n => [n.name, n.plate, zoneName(n.zone), n.slot, n.date ? dmy(n.date) : '', `แจ้งช่องจอดรถประจำ ทะเบียน ${n.plate}`, noticeText(n)]))), 'text/csv;charset=utf-8');
+}
 async function ckImage() {   // วาดแผนผังตรวจเช็คทั้งผังเป็นรูปเดียว (PNG) แล้วให้บันทึก/แชร์
   const z = getZone(S.cZone), L = $('cLot'); if (!z || !L) return;
   toast('กำลังสร้างรูป…');
@@ -1425,15 +1484,7 @@ async function ckImage() {   // วาดแผนผังตรวจเช็
   host.querySelector('.stage').appendChild(cl); document.body.appendChild(host);
   let blob, url;
   try {
-    await (document.fonts && document.fonts.ready); await new Promise(r => requestAnimationFrame(r));
-    const node = host.firstElementChild, h = Math.ceil(node.getBoundingClientRect().height);
-    const css = await (await fetch('styles.css')).text(), st = document.createElement('style'); st.textContent = (await ckFonts()) + '\n' + css; node.insertBefore(st, node.firstChild);
-    const xml = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${h}"><foreignObject x="0" y="0" width="${W}" height="${h}">${new XMLSerializer().serializeToString(node)}</foreignObject></svg>`;
-    const img = new Image(), su = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
-    await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('img')); img.src = su; });
-    const k = Math.min(2, 4000 / W, 9000 / h), cv = document.createElement('canvas'); cv.width = Math.round(W * k); cv.height = Math.round(h * k);
-    const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
-    blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+    blob = await nodeToPng(host.firstElementChild, W);
   } catch (e) { host.remove(); return info('สร้างรูปไม่สำเร็จ', 'เบราว์เซอร์นี้สร้างรูปไม่ได้ ลองใช้ Chrome หรือแคปหน้าจอแทน'); }
   host.remove(); if (!blob) return info('สร้างรูปไม่สำเร็จ', 'เบราว์เซอร์นี้สร้างรูปไม่ได้ ลองใช้ Chrome หรือแคปหน้าจอแทน');
   url = URL.createObjectURL(blob); $('toast').hidden = true;
@@ -1892,7 +1943,7 @@ function renderData() {
   $('dZone').innerHTML = '<option value="">ทุกสถานที่</option>' + zlist.map(z => `<option value="${esc(z.id)}">${esc(z.name)}</option>`).join(''); $('dZone').value = zlist.some(z => z.id === zv) ? zv : '';
   const sv = $('dStatus').value, sopts = chk ? [['', 'ทุกวัน'], ['issue', 'มีรายการผิดปกติ']] : perm ? [['', 'ทุกสถานะ'], ['on', 'ใช้งานอยู่'], ['off', 'คืนช่องแล้ว']] : [['', 'ทุกสถานะ'], ['live', 'ยังใช้งาน'], ['now', 'กำลังจอด'], ['upcoming', 'จองล่วงหน้า'], ['expired', 'สิ้นสุดแล้ว'], ['cancelled', 'ยกเลิก']];
   $('dStatus').innerHTML = sopts.map(([v, l]) => `<option value="${v}">${l}</option>`).join(''); $('dStatus').value = sopts.some(o => o[0] === sv) ? sv : '';
-  $('dNew').textContent = chk ? '+ เริ่มตรวจวันนี้' : perm ? '+ ลงทะเบียนช่องประจำ' : '+ บันทึกการจอง'; $('dImport').hidden = !perm; $('dExportForm').hidden = !perm;
+  $('dNew').textContent = chk ? '+ เริ่มตรวจวันนี้' : perm ? '+ ลงทะเบียนช่องประจำ' : '+ บันทึกการจอง'; $('dImport').hidden = !perm; $('dExportForm').hidden = !perm; $('dExportNotice').hidden = !perm;
   const q = $('dQ').value.trim().toLowerCase(), fz = $('dZone').value, fs_ = $('dStatus').value;
   if (chk) {
     const rows = dataRowsChk(q, fz, fs_);
@@ -1908,7 +1959,7 @@ function renderData() {
     $('dTable').innerHTML = `<thead><tr><th>ชื่อ-นามสกุล</th><th>รหัส</th><th>ทะเบียน</th><th>ฝ่าย / แผนก</th><th>สถานที่</th><th>ช่อง</th><th>สถานะ</th><th>แก้ไขล่าสุด</th><th></th></tr></thead><tbody>` +
       (rows.map(p => `<tr class="${p.active ? '' : 'off'}"><td><b>${esc(p.name)}</b></td><td class="nw">${esc(p.empId)}</td><td class="nw"><span class="plate-pill">${esc(p.plate)}</span></td><td>${esc(p.division)}<div class="sub">${esc(p.dept)}</div></td><td>${esc(zoneName(p.zone))}</td><td class="c-slot"><b>${esc(p.slot)}</b>${p.active && hasMove(p) ? `<div class="sub" style="color:#1F57B0">→ ${moveZone(p) !== p.zone ? esc(zoneName(moveZone(p))) + ' ' : ''}ช่อง ${esc(p.move.slot)}<br>ตั้งแต่ ${fmtDate(p.move.date)}</div>` : ""}${p.active && p.endDate ? `<div class="sub" style="color:#B4471A">ถึง ${fmtDate(p.endDate)}</div>` : ""}</td>
         <td class="keep nw"><span class="status ${p.active ? 'st-perm' : 'st-expired'}">${p.active ? 'ใช้งานอยู่' : 'คืนช่องแล้ว'}</span></td><td class="keep nw sub">${fmtTs(p.updatedAt)}<br>${esc(p.updatedBy || '')}</td>
-        <td class="keep nw"><button class="link" data-act="goto-perm" data-id="${esc(p.id)}">ดูในผัง</button><button class="link" data-act="edit-perm" data-id="${esc(p.id)}">แก้ไข</button><button class="link" data-act="toggle-perm" data-id="${esc(p.id)}">${p.active ? 'คืนช่อง' : 'ใช้งานอีกครั้ง'}</button><button class="link" data-act="hist" data-kind="perm" data-id="${esc(p.id)}">ประวัติ</button><button class="link danger" data-act="del-perm" data-id="${esc(p.id)}">ลบ</button></td></tr>`).join('')
+        <td class="keep nw"><button class="link" data-act="goto-perm" data-id="${esc(p.id)}">ดูในผัง</button>${p.active ? `<button class="link" data-act="notice" data-kind="perm" data-id="${esc(p.id)}">แจ้งช่อง</button>` : ''}<button class="link" data-act="edit-perm" data-id="${esc(p.id)}">แก้ไข</button><button class="link" data-act="toggle-perm" data-id="${esc(p.id)}">${p.active ? 'คืนช่อง' : 'ใช้งานอีกครั้ง'}</button><button class="link" data-act="hist" data-kind="perm" data-id="${esc(p.id)}">ประวัติ</button><button class="link danger" data-act="del-perm" data-id="${esc(p.id)}">ลบ</button></td></tr>`).join('')
         || '<tr><td colspan="9" class="muted" style="text-align:center;padding:28px">ยังไม่มีข้อมูล ลงทะเบียนหรือนำเข้าไฟล์ Excel</td></tr>') + '</tbody>';
   } else {
     const rows = dataRowsTemp(q, fz, fs_);
@@ -2003,7 +2054,7 @@ function renderQRows(wait, res, vac, fz, f, q) {
       return `<tr><td class="nw">${rk}</td><td><b>${esc(e.name)}</b>${e.level === 'exec' ? ' <span class="status st-vip">ผู้บริหาร</span>' : ''}<div class="sub">${Q_KIND[e.kind]}${e.note ? ' · ' + esc(e.note) : ''}</div></td><td class="nw">${e.empId ? esc(e.empId) : qWaitTag}</td><td class="nw">${e.plate ? '<span class="plate-pill">' + esc(e.plate) + '</span>' : qWaitTag}</td><td>${esc(e.division)}<div class="sub">${esc(e.dept)}</div></td>
       <td>${esc(qWant(e))}${e.kind !== 'new' ? `<div class="sub">ปัจจุบัน ${esc(zoneName(e.curZone))} ช่อง ${esc(e.curSlot)}</div>` : ''}</td>
       <td class="keep nw">${e.assign ? `<span class="status st-upcoming">จองช่องแล้ว</span><div class="sub">${esc(zoneName(e.assign.zone))} ช่อง ${esc(e.assign.slot)}<br>ตั้งแต่ ${fmtDate(e.assign.date)}${qMiss(e).length ? '<br><b style="color:#B4471A">ยังขาด' + qMiss(e).join('/') + '</b>' : ''}</div>` : `<span class="status st-today">รอคิว</span><div class="sub">เข้าคิว ${fmtTs(e.createdAt)}</div>`}</td>
-      <td class="keep nw"><button class="link" type="button" data-act="q-edit" data-id="${esc(e.id)}">แก้ไข</button>${e.assign ? `<button class="link danger" type="button" data-act="q-unreserve" data-id="${esc(e.id)}">ยกเลิกการจอง</button>` : ''}</td></tr>`; }).join('')
+      <td class="keep nw"><button class="link" type="button" data-act="q-edit" data-id="${esc(e.id)}">แก้ไข</button>${e.assign ? `<button class="link" type="button" data-act="notice" data-kind="queue" data-id="${esc(e.id)}">แจ้งช่อง</button><button class="link danger" type="button" data-act="q-unreserve" data-id="${esc(e.id)}">ยกเลิกการจอง</button>` : ''}</td></tr>`; }).join('')
       || '<tr><td colspan="8" class="muted" style="text-align:center;padding:28px">ยังไม่มีคนรอคิว กด "+ เพิ่มเข้าคิว"</td></tr>') + '</tbody>';
 }
 const qToggle = v => `<div class="per-th" style="margin-bottom:10px"><div class="seg" role="tablist">${[['list', 'รายการและช่องว่าง'], ['dash', 'Dashboard']].map(([k, t]) => `<button type="button" role="tab" data-act="q-view" data-id="${k}" aria-selected="${v === k}">${t}</button>`).join('')}</div></div>`;
@@ -2724,6 +2775,8 @@ async function act(b) {
     case 'seed-zones': return seedZones();
     case 'export-data': return exportData();
     case 'export-form': return exportFormXlsx();
+    case 'export-notice': return exportNotices();
+    case 'notice': { const r = b.dataset.kind === 'queue' ? db.queue.find(x => x.id === id) : db.permanent.find(x => x.id === id); return r && (b.dataset.kind === 'queue' ? r.assign : true) ? showNotice(b.dataset.kind === 'queue' ? noticeOfQueue(r) : noticeOfPerm(r)) : undefined; }
     case 'reg-edit': return editReg(id);
     case 'reg-filter': $('dStatus').value = b.dataset.f; return renderData();
     case 'reg-del': {

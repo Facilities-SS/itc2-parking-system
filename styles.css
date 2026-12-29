@@ -1103,3 +1103,7 @@ button:disabled,[disabled]{cursor:not-allowed}
 .sug-i span{color:var(--muted);font-weight:600;white-space:nowrap}
 .sug mark{background:#FFE9A8;border-radius:3px;padding:0 1px}
 .sug-i em{font-style:normal;font-size:.72rem;background:var(--paper2);border-radius:6px;padding:1px 6px;margin-left:4px;color:var(--muted)}
+
+/* ใบแจ้งช่องจอด: ช่องของผู้รับ */
+.stage.chk .slot.nmine::before{background:#F2C230;box-shadow:0 0 0 3px #1a1a1a,0 0 14px rgba(242,194,48,.8)}
+.slot.nmine .ckm{color:#1a1a1a} .slot.nmine .cko{color:#1a1a1a;font-weight:700;opacity:1;font-size:11px}
